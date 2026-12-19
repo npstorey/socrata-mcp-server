@@ -16,7 +16,7 @@ The server writes one log line for each step of a request, and each line records
 
 **Logged:**
 
-- **For each HTTP request:** its method, path and time, the session id, the MCP protocol version, and the `User-Agent`, `Accept`, `Content-Type` and `X-Session-Id` headers.
+- **For each HTTP request:** its method, its URL (path and any query string) and its time, and these headers: `User-Agent`, `Accept`, `Content-Type`, `X-Session-Id`, and every `Mcp-*` header, which includes the session id and the MCP protocol version.
 - **For each MCP message:** its method, its id and its size in bytes.
 - **For each session:** the client's name and version as its `initialize` gives them. A name or version that is not shaped like one is logged by its length. The name is the client's own claim. It identifies traffic in the log and does not control access.
 - **For each tool call:** the tool, the portal's hostname, the dataset id, and each argument's length. `limit` and `offset` are logged as numbers. Arguments with a fixed set of values, such as `type`, are logged as their value.
@@ -47,7 +47,7 @@ A caller is a network address, as the host's network edge reports it. An IPv6 ad
 - **Windows.** A minute starts at your first request in it. A day starts at your first request that day.
 - **What counts as a request.** Each MCP message counts once. A `POST` or `DELETE` holds an in-flight place until its response ends. A `GET` event stream holds no in-flight place; the session limits below bound those streams.
 - **Over a limit.** The server answers HTTP `429` with a `Retry-After` header in seconds. The body is a JSON-RPC error (code `-32000`) whose message states the limit in words. A refused request is not counted.
-- **The website.** The project's own demo site, [civicaitools.org](https://civicaitools.org), sends a key with each request. Its requests are outside these limits.
+- **The website.** Requests from the project's own demo site, [civicaitools.org](https://civicaitools.org), carry a key the server checks. Those requests are outside these limits.
 
 ## Sessions
 

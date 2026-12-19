@@ -110,7 +110,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 }
 
-function refusal(limit: LimitName, retryAfterSeconds: number, settings: LimitSettings): Refusal {
+function refusal(limit: LimitName, retryAfterSeconds: number, settings: LimitSettings, tooBig = false): Refusal {
   const rule = {
     requests_per_minute: `at most ${plural(settings.perMinute, 'MCP request', 'MCP requests')} a minute`,
     tool_calls_per_minute: `at most ${plural(settings.toolCallsPerMinute, 'tool call', 'tool calls')} a minute`,
@@ -118,10 +118,11 @@ function refusal(limit: LimitName, retryAfterSeconds: number, settings: LimitSet
     in_flight: `at most ${plural(settings.inFlight, 'request', 'requests')} at once`
   }[limit];
   const wait = plural(retryAfterSeconds, 'second', 'seconds');
+  const next = tooBig ? 'This one request holds more messages than that; send fewer at once.' : `Try again in ${wait}.`;
   return {
     limit,
     retryAfterSeconds,
-    message: `Rate limit: this server answers ${rule} from one address. Try again in ${wait}. Limits: ${STATEMENT_URL}`
+    message: `Rate limit: this server answers ${rule} from one address. ${next} Limits: ${STATEMENT_URL}`
   };
 }
 
@@ -152,13 +153,16 @@ export class CallerLimiter {
     const secondsLeft = (start: number, span: number) => Math.max(1, Math.ceil((start + span - now) / 1000));
     const none = () => {};
     if (counts.day + work.requests > settings.perDay) {
-      return { refusal: refusal('requests_per_day', secondsLeft(counts.dayStart, DAY), settings), release: none };
+      const tooBig = work.requests > settings.perDay;
+      return { refusal: refusal('requests_per_day', secondsLeft(counts.dayStart, DAY), settings, tooBig), release: none };
     }
     if (counts.minute + work.requests > settings.perMinute) {
-      return { refusal: refusal('requests_per_minute', secondsLeft(counts.minuteStart, MINUTE), settings), release: none };
+      const tooBig = work.requests > settings.perMinute;
+      return { refusal: refusal('requests_per_minute', secondsLeft(counts.minuteStart, MINUTE), settings, tooBig), release: none };
     }
     if (work.toolCalls > 0 && counts.tools + work.toolCalls > settings.toolCallsPerMinute) {
-      return { refusal: refusal('tool_calls_per_minute', secondsLeft(counts.minuteStart, MINUTE), settings), release: none };
+      const tooBig = work.toolCalls > settings.toolCallsPerMinute;
+      return { refusal: refusal('tool_calls_per_minute', secondsLeft(counts.minuteStart, MINUTE), settings, tooBig), release: none };
     }
     if (work.countInFlight && counts.inFlight >= settings.inFlight) {
       return { refusal: refusal('in_flight', 1, settings), release: none };
@@ -185,7 +189,10 @@ export class CallerLimiter {
     return this.callers.size;
   }
 
-  /** Forget callers whose day has ended and who hold nothing in flight; past MAX_CALLERS, the oldest days first. */
+  /**
+   * Forget callers whose day has ended and who hold nothing in flight. At MAX_CALLERS, forget the
+   * oldest days first, down to 90% of it, so a full table is not sorted again on every new caller.
+   */
   private sweep(now: number): void {
     if (now - this.lastSweep < SWEEP_EVERY && this.callers.size < MAX_CALLERS) return;
     this.lastSweep = now;
@@ -194,6 +201,6 @@ export class CallerLimiter {
     }
     if (this.callers.size < MAX_CALLERS) return;
     const idle = [...this.callers].filter(([, c]) => c.inFlight === 0).sort(([, a], [, b]) => a.dayStart - b.dayStart);
-    for (const [caller] of idle.slice(0, this.callers.size - MAX_CALLERS + 1)) this.callers.delete(caller);
+    for (const [caller] of idle.slice(0, this.callers.size - Math.floor(MAX_CALLERS * 0.9))) this.callers.delete(caller);
   }
 }

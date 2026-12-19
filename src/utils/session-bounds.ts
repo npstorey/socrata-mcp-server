@@ -12,8 +12,10 @@
  * sessions count toward the overall limit only. A session being opened is held under a key of
  * its own from the moment it is admitted, so sessions opened at once are counted.
  *
- * These bounds apply in every deployment; the request rate (caller-limits.ts) is switched on
- * separately. Settings are read per call.
+ * The overall limit and idle expiry apply in every deployment. The per-caller limit applies with
+ * the request rate (CALLER_LIMITS=on, caller-limits.ts), because it needs each caller's own
+ * address, which a deployment behind a proxy supplies in that same step; src/index.ts passes an
+ * unbounded per-caller limit while the switch is off. Settings are read per call.
  */
 import { positiveInt } from './caller-limits.js';
 

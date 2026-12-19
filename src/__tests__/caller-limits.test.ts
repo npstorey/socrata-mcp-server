@@ -109,6 +109,17 @@ describe('CallerLimiter', () => {
     expect(limiter.admit('a', work, ON).refusal?.limit).toBe('in_flight');
   });
 
+  it('says so when one request alone holds more messages than a limit allows, rather than to wait', () => {
+    const limiter = new CallerLimiter(clock().now);
+    const batch = limiter.admit('a', { requests: 61, toolCalls: 0, countInFlight: false }, ON).refusal;
+    expect(batch?.limit).toBe('requests_per_minute');
+    expect(batch?.message).toMatch(/send fewer at once/);
+    expect(batch?.message).not.toMatch(/Try again/);
+    const calls = limiter.admit('a', { requests: 31, toolCalls: 31, countInFlight: false }, ON).refusal;
+    expect(calls?.limit).toBe('tool_calls_per_minute');
+    expect(calls?.message).toMatch(/send fewer at once/);
+  });
+
   it('does not count a refused request', () => {
     const c = clock();
     const limiter = new CallerLimiter(c.now);

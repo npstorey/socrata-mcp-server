@@ -542,12 +542,12 @@ async function attempt(exchange) {
   log(`← 200 in ${list.ms}ms; ${tools.length} tool(s): ${tools.map((t) => t.name).join(', ')}`);
 
   // ---- Step 3: close the session -------------------------------------------
-  // The server DOES allocate per-session state: src/index.ts keeps a module-level
-  // `transports` Map keyed by session id, and the SDK transport's
-  // `onsessionclosed` callback deletes the entry and runs cleanup(). Verified
-  // live 2026-08-19: DELETE with a valid mcp-session-id returns 200, and a
-  // second DELETE for the same id returns 400 "No valid session ID provided" —
-  // i.e. the close really landed. Without this, every run would leak one
+  // The server DOES allocate per-session state: src/index.ts keeps its sessions
+  // in a store keyed by session id (src/utils/session-bounds.ts), and the SDK
+  // transport's `onsessionclosed` callback closes the entry. DELETE with a valid
+  // mcp-session-id returns 200, and a later request on the same id returns 404
+  // "Session not found" (#110; 400 when verified live 2026-08-19) — i.e. the
+  // close really landed. Idle sessions also close after 30 minutes. Without this, every run would leak one
   // transport+Server pair into that Map until the next Render deploy.
   //
   // Deliberately a WARNING, not a failure: a cleanup that did not land is a

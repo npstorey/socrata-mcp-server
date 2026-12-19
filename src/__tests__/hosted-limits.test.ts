@@ -272,6 +272,7 @@ describe('sessions', () => {
   });
 
   it("closes a caller's longest-idle session when it opens one past its limit", async () => {
+    process.env.CALLER_LIMITS = 'on';
     process.env.SESSIONS_PER_CALLER = '2';
     const first = caller('198.51.100.22');
     const second = caller('198.51.100.22');
@@ -282,6 +283,13 @@ describe('sessions', () => {
     expect((await first.list()).status).toBe(404);
     expect((await second.list()).status).toBe(200);
     expect((await third.list()).status).toBe(200);
+  });
+
+  it('holds no caller to the per-caller cap while the limits are off, since behind a proxy all callers share an address', async () => {
+    process.env.SESSIONS_PER_CALLER = '2';
+    const opened = [caller('198.51.100.27'), caller('198.51.100.27'), caller('198.51.100.27')];
+    for (const c of opened) expect((await c.init()).status).toBe(200);
+    for (const c of opened) expect((await c.list()).status).toBe(200);
   });
 
   it('closes the longest-idle session overall at the overall limit', async () => {

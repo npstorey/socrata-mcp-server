@@ -1137,7 +1137,12 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
         // Create new transport for initialization request, admitted under the session bounds (#110)
         console.error('[Express] Creating new transport for initialization request');
         const entry = await createTransportAndServer(ticket);
-        const reserved = sessions.reserve(callerAddress(req), isTrustedClient(req.headers), entry, entry.cleanup, sessionSettings());
+        // The per-caller cap needs a caller's own address, which the deployment supplies with the
+        // limits switch (CLIENT_ADDRESS_HEADER); before it, every caller behind a proxy would share
+        // one. So it applies with CALLER_LIMITS=on; the overall cap and idle expiry always do.
+        const bounds = sessionSettings();
+        if (!limitSettings().enabled) bounds.perCaller = Number.POSITIVE_INFINITY;
+        const reserved = sessions.reserve(callerAddress(req), isTrustedClient(req.headers), entry, entry.cleanup, bounds);
         if ('refusal' in reserved) {
           await entry.cleanup();
           const { status, retryAfterSeconds, message } = reserved.refusal;
