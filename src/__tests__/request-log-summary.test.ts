@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { z } from 'zod';
 import { McpError, ErrorCode } from '../utils/mcp-errors.js';
-import { summarizeArgs, summarizeCall, summarizeError, summarizeMessage, summarizeZodIssues, logName } from '../utils/log-summary.js';
+import { summarizeArgs, summarizeCall, summarizeError, summarizeMessage, summarizeZodIssues, logName, logClient } from '../utils/log-summary.js';
 
 const TEXT = 'M81TEXT';
 
@@ -131,5 +131,18 @@ describe('summarizeError', () => {
     if (result.success) return;
     expect(summarizeError(result.error)).not.toContain(TEXT);
     expect(summarizeZodIssues(result.error.issues)).toBe(`type:${result.error.issues[0].code}`);
+  });
+});
+
+describe('logClient (#110)', () => {
+  it("shows a client's name and version as they are when they have that shape", () => {
+    expect(logClient('civic-ai-tools-mcp', '0.1.0')).toBe('civic-ai-tools-mcp/0.1.0');
+    expect(logClient('claude-ai', '1.0.0-beta.2+build')).toBe('claude-ai/1.0.0-beta.2+build');
+  });
+
+  it('shows free text by its length, and an absent part as none', () => {
+    expect(logClient('my client says hello', 'version one')).toBe('{name}:20/{version}:11');
+    expect(logClient(undefined, undefined)).toBe('none/none');
+    expect(logClient('x', 7)).toBe('x/{version}:number');
   });
 });

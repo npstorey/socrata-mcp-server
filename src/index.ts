@@ -44,9 +44,12 @@ import {
   summarizeMessage,
   summarizeError,
   summarizeZodIssues,
-  logName
+  logName,
+  logClient
 } from './utils/log-summary.js';
 import { withCallLimit } from './utils/call-budget.js';
+import { CallerLimiter, callerAddress, isTrustedClient, limitSettings, STATEMENT_URL } from './utils/caller-limits.js';
+import { SessionStore, sessionSettings } from './utils/session-bounds.js';
 
 // NOTE(#47): the prompts/resources request schemas were previously hand-rolled
 // here behind a comment claiming they were "not properly exported from SDK".
@@ -164,11 +167,15 @@ export async function createServer(transport?: OpenAICompatibleTransport): Promi
     });
   };
 
+  // The client this session's initialize named, as `name/version`, for every tool-call line (#110).
+  let client = 'none/none';
+
   // Handle Initialize - OpenAI sends this first
   try {
     server.setRequestHandler(InitializeRequestSchema, async (request) => {
+      client = logClient(request.params.clientInfo?.name, request.params.clientInfo?.version);
       console.error(
-        `[Server - Initialize] Request received: protocol=${/^\d{4}-\d{2}-\d{2}$/.test(String(request.params.protocolVersion)) ? request.params.protocolVersion : logName(request.params.protocolVersion)} client=${logName(request.params.clientInfo?.name)}`
+        `[Server - Initialize] Request received: protocol=${/^\d{4}-\d{2}-\d{2}$/.test(String(request.params.protocolVersion)) ? request.params.protocolVersion : logName(request.params.protocolVersion)} client=${client}`
       );
       // The SDK's own rule (server/index.js `_oninitialize`): agree to the requested version
       // when the installed SDK supports it, otherwise answer the latest it supports. The SDK's
@@ -690,7 +697,7 @@ ${apiGuideNote}
     // A tool call by its shape: the tool, the portal, the dataset, and each argument's length
     // (src/utils/log-summary.ts). Never its text: a reader's question reaches `where`, `q` and
     // `select` as words (#81).
-    console.error(`[Server] CallTool: ${summarizeCall(request.params?.name, request.params?.arguments, getDefaultDomain())}`);
+    console.error(`[Server] CallTool: ${summarizeCall(request.params?.name, request.params?.arguments, getDefaultDomain())} client=${client}`);
     
     if (!request.params || typeof request.params !== 'object') {
       throw new Error('Invalid params: missing params object');
@@ -784,8 +791,31 @@ ${apiGuideNote}
   return server;
 }
 
-// Global map to store transports by session ID
-const transports: Map<string, { transport: OpenAICompatibleTransport, server: Server, cleanup: () => Promise<void> }> = new Map();
+type SessionEntry = { transport: OpenAICompatibleTransport, server: Server, cleanup: () => Promise<void> };
+
+// Open sessions by id, bounded per caller and overall and expired when idle (#110,
+// src/utils/session-bounds.ts). A session being opened is held under a key of its own.
+const sessions = new SessionStore<SessionEntry>();
+
+// The per-caller request rate (#110, src/utils/caller-limits.ts); applies when CALLER_LIMITS=on.
+const limiter = new CallerLimiter();
+
+/** The JSON-RPC ids of a request body, for an error answered before the SDK sees it. */
+function requestIdOf(messages: unknown[]): string | number | null {
+  const first = messages.find((m) => m && typeof m === 'object' && 'id' in (m as object)) as { id?: unknown } | undefined;
+  return typeof first?.id === 'string' || typeof first?.id === 'number' ? first.id : null;
+}
+
+/** A request body's JSON-RPC messages; none when it is not JSON. */
+function messagesOf(body: unknown): unknown[] {
+  if (typeof body !== 'string' || body === '') return [];
+  try {
+    const parsed = JSON.parse(body);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Start the HTTP transport on `port` (default: `PORT`, else 8000, as before) and return the
@@ -805,11 +835,13 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
     
     // IMPORTANT: NO express.json() before /mcp route!
     
-    // CORS configuration
+    // Cross-origin policy (#110): any origin may call, without credentials. The server takes no
+    // cookies and no authentication, so a browser has nothing to send; the headers a browser
+    // client reads are exposed. Published in HOSTED.md.
     app.use(cors({
-      origin: true,
-      credentials: true,
-      exposedHeaders: ['mcp-session-id']
+      origin: '*',
+      credentials: false,
+      exposedHeaders: ['mcp-session-id', 'mcp-protocol-version', 'retry-after']
     }));
 
     const mcpPath = '/mcp';
@@ -826,6 +858,32 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
     // Body parser for /mcp route - parse all content types as text to avoid stream consumption issues
     app.use(mcpPath, express.text({ type: '*/*' }));
 
+    // The per-caller request rate (#110). Off unless CALLER_LIMITS=on; a request carrying the
+    // trusted client's key is outside it. POST and DELETE hold an in-flight place until their
+    // response ends; a GET event stream does not, and is bounded by the session limits instead.
+    // The caller's address is used here and in the session store, and never logged.
+    app.use(mcpPath, (req, res, next) => {
+      const settings = limitSettings();
+      if (!settings.enabled || req.method === 'OPTIONS' || isTrustedClient(req.headers)) return next();
+      const messages = messagesOf(req.body);
+      const work = {
+        requests: Math.max(1, messages.length),
+        toolCalls: messages.filter((m) => (m as { method?: unknown })?.method === 'tools/call').length,
+        countInFlight: req.method === 'POST' || req.method === 'DELETE'
+      };
+      const admitted = limiter.admit(callerAddress(req), work, settings);
+      if (admitted.refusal) {
+        const { limit, retryAfterSeconds, message } = admitted.refusal;
+        console.error(`[Limits] refused limit=${limit} retry_after=${retryAfterSeconds}`);
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+        res.status(429).json({ jsonrpc: '2.0', error: { code: -32000, message, data: { limit, retryAfterSeconds } }, id: requestIdOf(messages) });
+        return;
+      }
+      res.once('finish', admitted.release);
+      res.once('close', admitted.release);
+      next();
+    });
+
     // Health check
     app.get('/healthz', (_req, res) => {
       console.error('[Health] /healthz hit');
@@ -834,20 +892,14 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
 
     // Root endpoint
     app.get('/', (_req, res) => {
-      res.send('Socrata MCP Server running');
+      res.type('text/plain').send(`Socrata MCP Server running. MCP endpoint: /mcp. Use, limits and logging: ${STATEMENT_URL}\n`);
     });
     
     // Debug endpoint to test server
     app.get('/debug', async (_req, res) => {
       console.error('[Debug] Testing server state...');
-      res.json({
-        server: 'running',
-        activeSessions: transports.size,
-        sessions: Array.from(transports.keys()).filter(k => k !== '__pending__'),
-        environment: {
-          DATA_PORTAL_URL: process.env.DATA_PORTAL_URL
-        }
-      });
+      // Counts only (#110): a session id is all that ties a request to a session.
+      res.json({ server: 'running', activeSessions: sessions.count() });
     });
 
     // --- Honest no-auth signal (#47; #44's dead "Authenticate" button) ---
@@ -890,8 +942,10 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
 
     // Remove old global transport creation - we'll create per-session instead
     // Helper function to create and setup a new transport/server pair
-    async function createTransportAndServer(sessionId?: string) {
-      console.error('[MCP] Creating new transport/server pair', sessionId ? `for session ${sessionId}` : 'for initialization');
+    // `ticket.key` is the key the new session is held under in `sessions`: a reservation's key
+    // until the SDK assigns the session id, then the id.
+    async function createTransportAndServer(ticket: { key?: string }) {
+      console.error('[MCP] Creating new transport/server pair for initialization');
       
       const transport = new OpenAICompatibleTransport({
         sessionIdGenerator: () => {
@@ -902,28 +956,12 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
         // Pass callbacks in constructor options
         onsessioninitialized: (initializedSessionId: string) => {
           console.error('[Transport] onsessioninitialized fired! Session:', initializedSessionId);
-          // Store the transport in our map when session is initialized
-          if (!transports.has(initializedSessionId)) {
-            console.error('[Transport] Storing transport for session:', initializedSessionId);
-            // Transport and server are already created, just need to store the reference
-            const entry = transports.get('__pending__');
-            if (entry) {
-              transports.delete('__pending__');
-              transports.set(initializedSessionId, entry);
-            }
-          }
+          if (ticket.key) sessions.promote(ticket.key, initializedSessionId);
+          ticket.key = initializedSessionId;
         },
         onsessionclosed: (closedSessionId: string) => {
           console.error('[Transport] onsessionclosed fired! Session:', closedSessionId);
-          // Clean up transport from map
-          if (transports.has(closedSessionId)) {
-            console.error('[Transport] Removing transport for closed session:', closedSessionId);
-            const entry = transports.get(closedSessionId);
-            if (entry) {
-              entry.cleanup().catch(err => console.error('[Transport] Error during cleanup:', err));
-            }
-            transports.delete(closedSessionId);
-          }
+          sessions.close(closedSessionId).catch(err => console.error(`[Transport] Error during cleanup: ${summarizeError(err)}`));
         }
       });
       
@@ -1052,7 +1090,7 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
             console.error('[Express] Initialize request detected:');
             console.error('  - Protocol version:', protocolVersion);
             console.error('  - Has session ID:', !!req.headers['mcp-session-id']);
-            console.error('  - Client:', parsed.params?.clientInfo?.name);
+            console.error('  - Client:', logClient(parsed.params?.clientInfo?.name, parsed.params?.clientInfo?.version));
             if (!req.headers['mcp-session-id']) {
               console.error('[Express] Initialize request without session ID detected - this is expected for first request');
             }
@@ -1063,8 +1101,11 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
       }
       
       // Determine which transport to use
-      let transportEntry: { transport: OpenAICompatibleTransport, server: Server, cleanup: () => Promise<void> } | undefined;
+      let transportEntry: SessionEntry | undefined;
       let existingSessionId = req.headers['mcp-session-id'] as string | undefined;
+      // The new session's key in `sessions`, for an initialize request (see createTransportAndServer).
+      const ticket: { key?: string } = {};
+      let endRequest: () => void = () => {};
       
       // Check if this is an initialization request
       let isInitializeRequest = false;
@@ -1077,16 +1118,37 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
         }
       }
       
-      if (existingSessionId && transports.has(existingSessionId)) {
-        // Use existing transport for this session
-        transportEntry = transports.get(existingSessionId);
+      if (existingSessionId) {
+        transportEntry = sessions.get(existingSessionId, sessionSettings());
+        if (!transportEntry) {
+          // Unknown, closed or expired (#110). The MCP spec's answer is 404, on which a client
+          // starts a new session with initialize.
+          console.error('[Express] Session not found (closed or expired)');
+          res.status(404).json({
+            jsonrpc: '2.0',
+            error: { code: -32001, message: 'Session not found: it was closed or expired. Start a new session with initialize.' },
+            id: requestIdOf(messagesOf(currentRequestBody))
+          });
+          return;
+        }
         console.error('[Express] Using existing transport for session:', existingSessionId);
-      } else if (!existingSessionId && isInitializeRequest) {
-        // Create new transport for initialization request
+        endRequest = sessions.begin(existingSessionId);
+      } else if (isInitializeRequest) {
+        // Create new transport for initialization request, admitted under the session bounds (#110)
         console.error('[Express] Creating new transport for initialization request');
-        transportEntry = await createTransportAndServer();
-        // Temporarily store with pending key until session ID is assigned
-        transports.set('__pending__', transportEntry);
+        const entry = await createTransportAndServer(ticket);
+        const reserved = sessions.reserve(callerAddress(req), isTrustedClient(req.headers), entry, entry.cleanup, sessionSettings());
+        if ('refusal' in reserved) {
+          await entry.cleanup();
+          const { status, retryAfterSeconds, message } = reserved.refusal;
+          console.error(`[Express] Session refused status=${status} retry_after=${retryAfterSeconds}`);
+          res.setHeader('Retry-After', String(retryAfterSeconds));
+          res.status(status).json({ jsonrpc: '2.0', error: { code: -32000, message }, id: requestIdOf(messagesOf(currentRequestBody)) });
+          return;
+        }
+        ticket.key = reserved.key;
+        endRequest = sessions.begin(reserved.key);
+        transportEntry = entry;
       } else {
         // No valid session and not an initialization request
         console.error('[Express] No valid session ID and not an initialization request');
@@ -1108,6 +1170,8 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
       }
       
       const transport = transportEntry.transport;
+      res.once('finish', endRequest);
+      res.once('close', endRequest);
       
       // Log response events
       const originalEnd = res.end;
@@ -1300,11 +1364,9 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
         console.error('[Express] Response headersSent:', res.headersSent);
         console.error('[Express] Response finished:', res.finished);
         
-        // Handle DELETE request cleanup
-        if (req.method === 'DELETE' && existingSessionId) {
-          console.error('[Express] DELETE request processed, checking if session should be cleaned up');
-          // The transport's onsessionclosed callback will handle cleanup
-          // We just need to ensure it happens
+        // An initialize that did not open a session leaves only its reservation: close it.
+        if (ticket.key?.startsWith('pending:')) {
+          await sessions.close(ticket.key);
         }
         
         // Log request completion timing and track for timing analysis
@@ -1329,6 +1391,9 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
         }
       } catch (error) {
         console.error(`[Express] Error handling request: ${summarizeError(error)}`);
+        if (ticket.key?.startsWith('pending:')) {
+          await sessions.close(ticket.key);
+        }
         if (!res.headersSent) {
           res.status(500).json({ error: 'Internal server error' });
         }
@@ -1345,23 +1410,29 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
       console.error(`   Health: http://localhost:${port}/healthz`);
       console.error(`   MCP: http://localhost:${port}/mcp`);
       console.error(`   Debug: http://localhost:${port}/debug`);
-      console.error('[Startup] Transports map ready');
-      console.error('[Startup] Active sessions:', transports.size);
+      console.error('[Startup] Active sessions:', sessions.count());
     });
+
+    // Close idle sessions every minute, so memory is returned without waiting for a request, and
+    // drop the timing records of sessions that are gone (#110).
+    const idleSweep = setInterval(() => {
+      sessions.sweep(sessionSettings());
+      for (const id of lastResponseTimestamps.keys()) {
+        if (!sessions.has(id)) lastResponseTimestamps.delete(id);
+      }
+    }, 60_000);
+    idleSweep.unref();
+    httpServer.on('close', () => clearInterval(idleSweep));
 
     // Graceful shutdown
     const gracefulShutdown = async (signal: string) => {
       console.error(`${signal} signal received: closing resources.`);
       
       // Close all active transports
-      console.error(`Closing ${transports.size} active transports...`);
-      for (const [sessionId, entry] of transports) {
-        if (sessionId !== '__pending__') {
-          console.error(`Closing transport for session ${sessionId}...`);
-          await entry.cleanup().catch((e: any) => console.error(`Error closing session ${sessionId}:`, e));
-        }
+      console.error(`Closing ${sessions.count()} active sessions...`);
+      for (const key of sessions.keys()) {
+        await sessions.close(key).catch((e: any) => console.error(`Error closing a session: ${summarizeError(e)}`));
       }
-      transports.clear();
       
       httpServer.close(() => {
         console.error('HTTP server closed.');
@@ -1376,13 +1447,10 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
   } catch (error) {
     console.error('[Fatal] Error during startup:', error);
     
-    // Clean up any transports that were created
-    for (const [sessionId, entry] of transports) {
-      if (sessionId !== '__pending__') {
-        await entry.cleanup().catch((e: any) => console.error(`Error closing session ${sessionId} during fatal error:`, e));
-      }
+    // Clean up any sessions that were opened
+    for (const key of sessions.keys()) {
+      await sessions.close(key).catch((e: any) => console.error(`Error closing a session during fatal error: ${summarizeError(e)}`));
     }
-    transports.clear();
     
     process.exit(1);
   }

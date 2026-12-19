@@ -120,6 +120,25 @@ export function logName(name: unknown): string {
   return typeof name === 'string' ? nameOf(name) : `{name}:${typeof name}`;
 }
 
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
+
+/**
+ * The client a session's `initialize` named, as `name/version` (#110), so traffic can be told
+ * apart in the log. Each part is logged as it is when it has the shape of a name or a version,
+ * else by its length; `none` when absent. The name is the client's own claim, not an identity.
+ */
+export function logClient(name: unknown, version: unknown): string {
+  const versionPart =
+    version === undefined || version === null
+      ? 'none'
+      : typeof version === 'string' && VERSION.test(version)
+        ? version
+        : typeof version === 'string'
+          ? `{version}:${version.length}`
+          : `{version}:${typeof version}`;
+  return `${name === undefined || name === null ? 'none' : logName(name)}/${versionPart}`;
+}
+
 function hostOf(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const bare = value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');

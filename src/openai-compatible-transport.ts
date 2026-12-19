@@ -24,7 +24,8 @@ export class OpenAICompatibleTransport extends StreamableHTTPServerTransport {
         // Map the connection to this session
         if (currentRequest) {
           const connectionId = this.getConnectionId(currentRequest);
-          console.log('[OpenAICompatibleTransport] Mapping connection to session:', connectionId, '→', sessionId);
+          // The connection id holds the caller's address, which is never logged (#110).
+          console.log('[OpenAICompatibleTransport] Mapping connection to session:', sessionId);
           this.connectionSessions.set(connectionId, sessionId);
         }
         
