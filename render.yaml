@@ -80,3 +80,21 @@ services:
         sync: false
       - key: SOCRATA_APP_TOKEN
         sync: false
+      # The per-caller request rate (#110; HOSTED.md publishes the numbers).
+      # Unset -> off, and so is the per-session cap for each address. The
+      # reference deployment sets `on`, together with CLIENT_ADDRESS_HEADER, in
+      # one dashboard step, and only once the website sends TRUSTED_CLIENT_KEY.
+      # Switching it off is the quick rollback for the limits alone.
+      - key: CALLER_LIMITS
+        sync: false
+      # The header the edge sets with the caller's address. On Render, public
+      # traffic passes through Cloudflare, which sets `cf-connecting-ip` and
+      # refuses a client-supplied copy. Unset -> the socket address, which on
+      # Render is the proxy's, so every caller would share one count.
+      - key: CLIENT_ADDRESS_HEADER
+        sync: false
+      # A secret shared with the website's deployment, which sends it as
+      # X-Trusted-Client-Key; its requests are outside the per-caller rate.
+      # Unset -> no request is. Never in the repository.
+      - key: TRUSTED_CLIENT_KEY
+        sync: false

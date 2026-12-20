@@ -287,7 +287,7 @@ describe('a request is logged by its shape, never its text (#81)', () => {
   });
 
   it('a tool call is logged by its shape: tool, portal, dataset, each text argument by length, limit and offset as numbers', () => {
-    const shape = `[Server] CallTool: tool=get_data portal=${PORTAL} dataset=${DATASET} args=type=query,domain:${PORTAL.length},dataset_id:${DATASET.length},select:${'name, M81SELECT'.length},where:${"name = 'M81WHERE'".length},q:${'M81QPHRASE'.length},order:${'M81ORDER'.length},limit=5,offset=0`;
+    const shape = `[Server] CallTool: tool=get_data portal=${PORTAL} dataset=${DATASET} args=type=query,domain:${PORTAL.length},dataset_id:${DATASET.length},select:${'name, M81SELECT'.length},where:${"name = 'M81WHERE'".length},q:${'M81QPHRASE'.length},order:${'M81ORDER'.length},limit=5,offset=0 client=log-shape-test/1.0.0`;
     expect(logLines).toContain(shape);
   });
 

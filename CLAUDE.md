@@ -43,10 +43,10 @@ The three CI gates (`.github/workflows/ci.yml`), with what a pass looks like:
 - `npm run clean && npm run build:tsc` — `tsc --outDir dist`, silent on success. CI runs
   those two pieces rather than `npm run build`, whose `prebuild-check` step dumps ~1,100
   lines of SDK diagnostics and produces no artifacts.
-- `npm test` — `Test Files 34 passed | 2 skipped (36)`, `Tests 338 passed | 9 skipped (347)`.
+- `npm test` — `Test Files 37 passed | 2 skipped (39)`, `Tests 384 passed | 9 skipped (393)`.
   The 9: 6 live-API integration tests behind `RUN_INTEGRATION=1` (`npm run
   test:integration`), and 3 hardcoded `.skip`s in the transport-sequence tests.
-  <!-- 2026-11-12 with the pinned-identity test (one file, ten cases): measured in a sandbox that refuses a listen, where 8 port-binding files fail on base and head alike; totals 35 -> 36 files and 337 -> 347 tests, and the ten new cases pass. Before it 33/2/35 and 328/9/337, measured 2026-11-09 with the two port cases for #102; before that 33/2/35 and 326/9/335 at main 1b00de8 (#97), with the request-log shape tests (#81) and the portal pacing tests (#95); before that 30/2/32 and 291/9/300 on 2026-10-12 at release 0.9.2, with settings read after dotenv; before that 29/2/31 and 287/9/296 with the per-call time limit (#79), and 27/2/29 and 270/9/279 on 2026-10-11 with the data-path fixes (#75, #76, #77) -->
+  <!-- 2026-12-19 with the hosted limits (#110): three files (caller-limits, session-bounds, hosted-limits), 36 -> 39 files and 347 -> 393 tests. Before it, 2026-11-12 with the pinned-identity test (one file, ten cases): measured in a sandbox that refuses a listen, where 8 port-binding files fail on base and head alike; totals 35 -> 36 files and 337 -> 347 tests, and the ten new cases pass. Before it 33/2/35 and 328/9/337, measured 2026-11-09 with the two port cases for #102; before that 33/2/35 and 326/9/335 at main 1b00de8 (#97), with the request-log shape tests (#81) and the portal pacing tests (#95); before that 30/2/32 and 291/9/300 on 2026-10-12 at release 0.9.2, with settings read after dotenv; before that 29/2/31 and 287/9/296 with the per-call time limit (#79), and 27/2/29 and 270/9/279 on 2026-10-11 with the data-path fixes (#75, #76, #77) -->
 - The `container-image` job (same workflow) builds the `Dockerfile`, runs the image read-only as
   a non-root user, checks `/healthz`, scans the image for `.env`/`.git`/a planted decoy value, and
   makes a live portal call through a CONNECT-only proxy from a network with no other way out
@@ -89,6 +89,15 @@ The three CI gates (`.github/workflows/ci.yml`), with what a pass looks like:
   bounds, 30 s a portal request and 40 s a tool call across its requests, are constants in
   `src/utils/call-budget.ts`; a request that runs past its time is refused (`-32602`) and never sent
   again (#79).
+- `CALLER_LIMITS`, `CALLER_LIMIT_*`, `CLIENT_ADDRESS_HEADER`, `TRUSTED_CLIENT_KEY` — optional; the
+  per-caller request rate of the HTTP transport (#110, `src/utils/caller-limits.ts`), off unless
+  `CALLER_LIMITS=on`. A caller is an address, read from `CLIENT_ADDRESS_HEADER` when set, else the
+  socket; a request whose `X-Trusted-Client-Key` matches `TRUSTED_CLIENT_KEY` is exempt. An address
+  and the key are never logged. The published numbers live in `HOSTED.md`; change both together.
+- `SESSION_IDLE_SECONDS`, `SESSIONS_PER_CALLER`, `SESSIONS_MAX` — optional; session bounds
+  (`src/utils/session-bounds.ts`). Idle expiry and the overall cap apply in every deployment; the
+  per-caller cap only with `CALLER_LIMITS=on`, since behind a proxy every caller shares one socket
+  address until `CLIENT_ADDRESS_HEADER` is set. A request on an unknown or closed session is 404.
 
 ## Architecture
 
