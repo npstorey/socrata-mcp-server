@@ -598,10 +598,10 @@ export async function handleSocrataTool(
 
       const isStatement = queryField !== undefined && isSoqlStatement(queryField);
 
-      // A `query` beside no dataset_id names the dataset, unless it is a statement or several words.
+      // A `query` beside no dataset_id names the dataset when it is a dataset id, and only then (#119).
       let effectiveDatasetId = dsId;
-      if (!effectiveDatasetId && queryField && !isStatement && !/\s/.test(queryField.trim())) {
-        effectiveDatasetId = queryField;
+      if (!effectiveDatasetId && queryField && STRICT_DATASET_ID_REGEX.test(queryField.trim())) {
+        effectiveDatasetId = queryField.trim();
       }
       if (!effectiveDatasetId) {
         throw new Error('Dataset ID (from dataset_id field, or from query field if not a SoQL SELECT) is required for type=query operation.');

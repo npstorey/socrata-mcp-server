@@ -23,8 +23,8 @@ Ground rules:
 - **Stay inside the declared blast zone.** Keep the diff confined to the paths the
   phase names; repos and paths the contract marks read-only stay untouched.
   Out-of-scope findings go in the phase report as flags for later phases — do not fix
-  them. The 117 pre-existing lint warnings are the standing example: not yours to
-  clear.
+  them. The pre-existing lint warnings (CLAUDE.md, "Build / test", has the count) are the
+  standing example: not yours to clear.
 - **Follow CLAUDE.md**: the stakeholder boundary (neutral phrasing in every artifact
   that lands in this public repo) and secret hygiene — never read `.env*`. Read the
   `.claude/rules/` entries for the paths you are touching; `src/skills/` in particular
@@ -40,8 +40,8 @@ Phase report (your final message, mirrored into the PR body):
 - full output of every check CI gates on, pasted rather than summarized:
   `npm run clean && npm run build:tsc`, `npm test`, `npm run lint`. Run `npm ci`
   first — a stale `node_modules` produces failures that look like code defects — and
-  state the healthy baselines you measured against (`Test Files 15 passed | 2 skipped`,
-  lint `0 errors, 117 warnings`);
+  state the healthy baselines you measured against. The current ones are in CLAUDE.md,
+  "Build / test": read them there, not from memory or an earlier report;
 - the model you ran on;
 - everything flagged-not-fixed, and every contract premise that did not survive the
   check.

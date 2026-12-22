@@ -444,8 +444,7 @@ describe('Search Tool', () => {
         data: mockData,
         is_sample: false,
         returned_rows: MAX_ROWS,
-        total_rows: MAX_ROWS,
-        has_more: true // Indicates there might be more data
+        has_more: true // Indicates there might be more data, so no total is stated (#119)
       });
     });
 

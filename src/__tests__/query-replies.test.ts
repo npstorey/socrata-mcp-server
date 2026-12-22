@@ -85,7 +85,7 @@ describe('limit_note: only on a reply the cap cut', () => {
       held = CAP + 1;
       const cut = await ask({ query });
       expect(cut.data).toHaveLength(CAP);
-      expect(cut).toMatchObject({ returned_rows: CAP, total_rows: CAP });
+      expect(cut).toMatchObject({ returned_rows: CAP, has_more: true });
       expect(cut.limit_note).toContain(`Results limited to ${CAP} rows`);
       expect(cut.limit_note).toContain(says);
       expect(misclassifyingWordsIn(cut.limit_note ?? ''), cut.limit_note).toEqual([]);
@@ -110,7 +110,7 @@ describe('limit_note: only on a reply the cap cut', () => {
   it('a limit parameter past the cap, on a query that groups many rows into a few', async () => {
     held = 3;
     const few = await ask({ select: 'boro, count(*) AS n', group: 'boro', limit: 50 });
-    expect(statements()[1]).toBe(`SELECT boro, count(*) AS n GROUP BY boro LIMIT ${CAP} OFFSET 0`);
+    expect(statements()).toEqual([`SELECT boro, count(*) AS n GROUP BY boro LIMIT ${CAP + 1} OFFSET 0`]);
     expect(few.returned_rows).toBe(3);
     expect(few).not.toHaveProperty('limit_note');
 
@@ -260,9 +260,9 @@ describe('beside a full SoQL statement, the reply names what was not applied', (
 
   it('without a full SoQL statement they are applied, and nothing is said of them', async () => {
     const reply = await ask({ query: 'select committee hearings', ...all });
-    expect(statements()[1]).toBe(
-      "SELECT dba WHERE score > 1 GROUP BY dba HAVING count(*) > 1 ORDER BY dba SEARCH 'select committee hearings' LIMIT 3 OFFSET 4"
-    );
+    expect(statements()).toEqual([
+      "SELECT dba WHERE score > 1 GROUP BY dba HAVING count(*) > 1 ORDER BY dba SEARCH 'select committee hearings' LIMIT 4 OFFSET 4"
+    ]);
     expect(reply).not.toHaveProperty('search_note');
   });
 });
