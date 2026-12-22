@@ -7,9 +7,10 @@
  */
 
 /** Text that is not code: quoted text, names in backticks, comments. One left open runs to the end. */
-const NOT_CODE = /'[^']*(?:'|$)|"(?:[^"\\]|\\[\s\S]?)*(?:"|$)|`[^`]*(?:`|$)|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
+export const NOT_CODE = /'[^']*(?:'|$)|"(?:[^"\\]|\\[\s\S]?)*(?:"|$)|`[^`]*(?:`|$)|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
 const AGGREGATE_CALL = /\b(?:COUNT|SUM|AVG|MIN|MAX|MEDIAN|STDDEV_(?:POP|SAMP)|REGR_\w+|EXTENT)\s*\(/gi;
-const SET_OPERATOR = /\b(?:UNION|INTERSECT|MINUS)\b/i;
+/** Read after a digit too (`1=1UNION`), as the portal reads it. */
+export const SET_OPERATOR = /(?<![A-Za-z_])(?:UNION|INTERSECT|MINUS)\b/i;
 
 interface Code {
   /** The statement at the same length, with what is not its own code blanked: a subquery included. */
@@ -51,13 +52,14 @@ function aggregates({ text, closes }: Code): boolean {
   return false;
 }
 
-/** Whether `statement` groups the rows that match: with GROUP BY, or into one row by an aggregate. */
+/** Whether `statement` groups the rows that match: with GROUP BY, or into one row by an aggregate. A union does neither. */
 export function groupsItsRows(statement: string): boolean {
   const code = readCode(statement);
-  return /\bGROUP\s+BY\b/i.test(code.text) || (aggregates(code) && !SET_OPERATOR.test(code.text));
+  return !SET_OPERATOR.test(code.text) && (/\bGROUP\s+BY\b/i.test(code.text) || aggregates(code));
 }
 
 /** Whether a count of the rows that match `statement` is not a count of the rows it returns. */
 export function returnsFewerThanMatch(statement: string): boolean {
-  return groupsItsRows(statement) || /\bSELECT\s+DISTINCT\b/i.test(readCode(statement).text);
+  const { text } = readCode(statement);
+  return groupsItsRows(statement) || SET_OPERATOR.test(text) || /\bSELECT\s+DISTINCT\b/i.test(text);
 }

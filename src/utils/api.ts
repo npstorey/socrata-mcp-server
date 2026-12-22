@@ -2,6 +2,7 @@ import axios, { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { McpError, ErrorCode } from './mcp-errors.js';
 import { allowanceMs, callBudget, timeBounds, type CallBudget } from './call-budget.js';
 import { summarizeRequest } from './log-summary.js';
+import { appendLimit } from './soql-limit.js';
 import { MIN_INTERVAL_ENV, minIntervalMs, retryAfterMs, takeTurn } from './portal-pacing.js';
 
 // No default portal lives here. Every request names the portal of the call it serves: callers
@@ -241,40 +242,30 @@ function buildSoda3QueryString(params: Record<string, unknown>): string {
     return params.$query.trim();
   }
 
-  const selectClause = typeof params.$select === 'string' && params.$select.trim().length > 0 ? params.$select.trim() : '*';
-  let sql = `SELECT ${selectClause}`;
+  // A line comment in a clause ends with the clause, so that the next one is read.
+  const clause = (keyword: string, given: unknown): string => {
+    const text = typeof given === 'string' ? given.trim() : '';
+    return text && ` ${keyword} ${text}${text.includes('--') ? '\n' : ''}`;
+  };
+  const search = typeof params.$q === 'string' ? params.$q.trim().replaceAll("'", "''") : '';
 
-  if (typeof params.$where === 'string' && params.$where.trim().length > 0) {
-    sql += ` WHERE ${params.$where.trim()}`;
-  }
+  const statement = [
+    clause('SELECT', params.$select) || ' SELECT *',
+    clause('WHERE', params.$where),
+    clause('GROUP BY', params.$group),
+    clause('HAVING', params.$having),
+    clause('ORDER BY', params.$order),
+    // The search phrase (#88). SEARCH stands after ORDER BY because the portal refuses it after WHERE
+    // when a GROUP BY follows; it filters the rows before they are grouped either way.
+    search && ` SEARCH '${search}'`
+  ].join('').trim();
 
-  if (typeof params.$group === 'string' && params.$group.trim().length > 0) {
-    sql += ` GROUP BY ${params.$group.trim()}`;
-  }
+  const page = [
+    isFiniteNumber(params.$limit) && `LIMIT ${params.$limit}`,
+    isFiniteNumber(params.$offset) && `OFFSET ${params.$offset}`
+  ].filter(Boolean).join(' ');
 
-  if (typeof params.$having === 'string' && params.$having.trim().length > 0) {
-    sql += ` HAVING ${params.$having.trim()}`;
-  }
-
-  if (typeof params.$order === 'string' && params.$order.trim().length > 0) {
-    sql += ` ORDER BY ${params.$order.trim()}`;
-  }
-
-  // The search phrase (#88). SEARCH stands after ORDER BY because the portal refuses it after WHERE
-  // when a GROUP BY follows; it filters the rows before they are grouped either way.
-  if (typeof params.$q === 'string' && params.$q.trim().length > 0) {
-    sql += ` SEARCH '${params.$q.trim().replaceAll("'", "''")}'`;
-  }
-
-  if (isFiniteNumber(params.$limit)) {
-    sql += ` LIMIT ${params.$limit}`;
-  }
-
-  if (isFiniteNumber(params.$offset)) {
-    sql += ` OFFSET ${params.$offset}`;
-  }
-
-  return sql;
+  return page ? appendLimit(statement, page) : statement;
 }
 
 function isFiniteNumber(value: unknown): value is number {

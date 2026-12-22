@@ -1,5 +1,6 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
-import { hideNested, onlySelectedColumns } from '../utils/selected-columns.js';
+import { onlySelectedColumns } from '../utils/selected-columns.js';
+import { limitTo, ownLimit } from '../utils/soql-limit.js';
 import { groupsItsRows, returnsFewerThanMatch } from '../utils/soql-shape.js';
 
 // Constants for Socrata API limits
@@ -20,17 +21,6 @@ function formatCount(n: number): string {
   return n.toLocaleString('en-US');
 }
 
-// The LIMIT that bounds what a SoQL query returns: its last stage's, not one in an earlier stage
-// (`… |> …`), a subquery or a literal.
-function findSoqlLimit(soql: string): { rows: number; start: number; end: number } | undefined {
-  const shown = hideNested(soql) ?? soql;
-  const stage = shown.lastIndexOf('|>') + 1;
-  const match = /\bLIMIT\s+(\d+)/i.exec(shown.slice(stage));
-  if (!match) return undefined;
-  const start = stage + match.index;
-  return { rows: parseInt(match[1], 10), start, end: start + match[0].length };
-}
-
 // Bound a raw (non-aggregation) SoQL query by the cap (maxRawRows). The query sent asks for one row
 // more than the cap, which is how the reply can tell a result the cap cut from one that just fits
 // (#116). `clamped` is true if the LIMIT was reduced or added.
@@ -39,22 +29,11 @@ function clampRawQueryLimit(soql: string, cap: number): { query: string; clamped
     return { query: soql, clamped: false };
   }
 
-  const existing = findSoqlLimit(soql);
-
-  if (existing === undefined) {
-    // No LIMIT on a raw query — add safety default
-    return { query: `${soql.trimEnd()} LIMIT ${cap + 1}`, clamped: true };
+  const existing = ownLimit(soql);
+  if (existing !== undefined && existing <= cap) {
+    return { query: soql, clamped: false };
   }
-
-  if (existing.rows > cap) {
-    return {
-      query: `${soql.slice(0, existing.start)}LIMIT ${cap + 1}${soql.slice(existing.end)}`,
-      clamped: true,
-      originalLimit: existing.rows
-    };
-  }
-
-  return { query: soql, clamped: false };
+  return { query: limitTo(soql, cap + 1), clamped: true, originalLimit: existing };
 }
 
 // Response type with metadata
@@ -153,7 +132,7 @@ function clausesOf({ select, where, order, group, having, q }: SearchParams): Re
 function asStatement({ select, where, group, having }: SearchParams): string {
   return [`SELECT ${select ?? '*'}`, where && `WHERE ${where}`, group && `GROUP BY ${group}`, having && `HAVING ${having}`]
     .filter(Boolean)
-    .join(' ');
+    .join('\n');
 }
 
 /**

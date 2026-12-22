@@ -63,10 +63,10 @@ describe('limit_note: only on a reply the cap cut', () => {
     ['a window function', 'SELECT boro, count(*) OVER () AS n'],
     ['an aggregate named in a literal', "SELECT boro WHERE note = 'count(*)'"],
     ['an aggregate in a subquery', 'SELECT boro WHERE id IN (SELECT max(:id) FROM @wxyz-5678)'],
-    ['an aggregate in one part of a union', 'SELECT count(*) UNION SELECT n FROM @wxyz-5678']
-  ])('%s is not an aggregate statement: it keeps the cap', async (_label, query) => {
+    ['an aggregate in one part of a union', 'SELECT count(*) UNION SELECT n FROM @wxyz-5678', ' |> SELECT :*, *']
+  ])('%s is not an aggregate statement: it keeps the cap', async (_label, query, stage = '') => {
     const reply = await ask({ query });
-    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
+    expect(statements()).toEqual([`${query}${stage} LIMIT ${CAP + 1}`]);
     expect(reply.returned_rows).toBe(CAP);
     expect(reply.limit_note).toContain(`Results limited to ${CAP} rows (safety default)`);
   });
