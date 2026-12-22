@@ -1,0 +1,193 @@
+{
+  "recorded": "get_data calls recorded 2026-12-21 against a public portal, data.cityofnewyork.us, through this server at version 0.9.2, which passed the portal's rows through unchanged. Each entry is the call's arguments and the portal's rows. The selectStar row leaves out dba, camis, building, street, phone, bin, bbl, census_tract, latitude, longitude and location, which identify one business; nothing else is changed.",
+  "fourColumns": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "erm2-nwe9",
+      "select": "unique_key, agency, borough, complaint_type",
+      "limit": 3
+    },
+    "rows": [
+      {
+        "unique_key": "71529443",
+        "agency": "DOT",
+        "borough": "BROOKLYN",
+        "complaint_type": "Street Condition",
+        ":id": "row-e9qb-fkjd-fp2b",
+        ":version": "rv-6zdz-ibww_u2ye",
+        ":created_at": "2026-12-21T02:31:04.783Z",
+        ":updated_at": "2026-12-21T02:32:27.396Z"
+      },
+      {
+        "unique_key": "71530872",
+        "agency": "HPD",
+        "borough": "BROOKLYN",
+        "complaint_type": "Door/Window",
+        ":id": "row-s7m2~wpig-ppqt",
+        ":version": "rv-q79a-694q_hypj",
+        ":created_at": "2026-12-21T02:31:04.783Z",
+        ":updated_at": "2026-12-21T02:32:27.396Z",
+        ":@computed_region_f5dn_yrer": "17",
+        ":@computed_region_yeji_bk3q": "2",
+        ":@computed_region_sbqj_enih": "44",
+        ":@computed_region_92fq_4b7q": "48"
+      },
+      {
+        "unique_key": "71535048",
+        "agency": "NYPD",
+        "borough": "QUEENS",
+        "complaint_type": "Noise - Residential",
+        ":id": "row-7vpu-rzv3.62d9",
+        ":version": "rv-sg6e.z4pp-ym7q",
+        ":created_at": "2026-12-21T02:31:04.783Z",
+        ":updated_at": "2026-12-21T02:32:28.786Z",
+        ":@computed_region_f5dn_yrer": "53",
+        ":@computed_region_yeji_bk3q": "3",
+        ":@computed_region_sbqj_enih": "66",
+        ":@computed_region_92fq_4b7q": "34"
+      }
+    ]
+  },
+  "systemFieldNamed": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "erm2-nwe9",
+      "query": "SELECT :id, borough LIMIT 1"
+    },
+    "rows": [
+      {
+        ":id": "row-e9qb-fkjd-fp2b",
+        "borough": "BROOKLYN",
+        ":version": "rv-6zdz-ibww_u2ye",
+        ":created_at": "2026-12-21T02:31:04.783Z",
+        ":updated_at": "2026-12-21T02:32:27.396Z"
+      }
+    ]
+  },
+  "aliases": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT upper(boro) AS b, :updated_at AS seen LIMIT 1"
+    },
+    "rows": [
+      {
+        "b": "MANHATTAN",
+        "seen": "2026-12-21T23:05:32.550Z",
+        ":id": "row-j7gq_6pqh~tqkp",
+        ":version": "rv-zqab-e7kq.h92t",
+        ":created_at": "2026-12-21T23:03:08.736Z",
+        ":updated_at": "2026-12-21T23:05:32.550Z",
+        ":@computed_region_f5dn_yrer": "37",
+        ":@computed_region_yeji_bk3q": "4",
+        ":@computed_region_sbqj_enih": "17",
+        ":@computed_region_92fq_4b7q": "36"
+      }
+    ]
+  },
+  "selectStar": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT * LIMIT 1"
+    },
+    "rows": [
+      {
+        "boro": "Manhattan",
+        "zipcode": "10027",
+        "cuisine_description": "Other",
+        "inspection_date": "2025-09-17T00:00:00.000",
+        "action": "Violations were cited in the following area(s).",
+        "violation_code": "06F",
+        "violation_description": "Wiping cloths not stored clean and dry, or in a sanitizing solution, between uses.",
+        "critical_flag": "Critical",
+        "score": "29",
+        "record_date": "2026-12-21T06:00:18.000",
+        "inspection_type": "Cycle Inspection / Initial Inspection",
+        "community_board": "109",
+        "council_district": "09",
+        "nta": "MN06",
+        ":id": "row-j7gq_6pqh~tqkp",
+        ":version": "rv-zqab-e7kq.h92t",
+        ":created_at": "2026-12-21T23:03:08.736Z",
+        ":updated_at": "2026-12-21T23:05:32.550Z",
+        ":@computed_region_f5dn_yrer": "37",
+        ":@computed_region_yeji_bk3q": "4",
+        ":@computed_region_sbqj_enih": "17",
+        ":@computed_region_92fq_4b7q": "36"
+      }
+    ]
+  },
+  "grouped": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT boro, count(*) AS n WHERE boro != '0' GROUP BY boro HAVING count(*) > 100 ORDER BY n DESC SEARCH 'pizza' LIMIT 6"
+    },
+    "rows": [
+      {
+        "boro": "Manhattan",
+        "n": "5630"
+      },
+      {
+        "boro": "Brooklyn",
+        "n": "5055"
+      },
+      {
+        "boro": "Queens",
+        "n": "4292"
+      },
+      {
+        "boro": "Bronx",
+        "n": "3260"
+      },
+      {
+        "boro": "Staten Island",
+        "n": "1020"
+      }
+    ]
+  },
+  "filteredCount": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT count(*) WHERE boro = 'Queens' SEARCH 'pizza'"
+    },
+    "rows": [
+      {
+        "count": "4292"
+      }
+    ]
+  },
+  "distinct": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT DISTINCT boro LIMIT 2"
+    },
+    "rows": [
+      {
+        "boro": "0"
+      },
+      {
+        "boro": "Bronx"
+      }
+    ]
+  },
+  "noMatch": {
+    "arguments": {
+      "type": "query",
+      "domain": "data.cityofnewyork.us",
+      "dataset_id": "43nn-pn8j",
+      "query": "SELECT dba, boro ORDER BY dba SEARCH 'zzqqxx pizza' LIMIT 3 OFFSET 0"
+    },
+    "rows": []
+  }
+}

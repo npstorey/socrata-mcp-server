@@ -260,6 +260,12 @@ function buildSoda3QueryString(params: Record<string, unknown>): string {
     sql += ` ORDER BY ${params.$order.trim()}`;
   }
 
+  // The search phrase (#88). SEARCH stands after ORDER BY because the portal refuses it after WHERE
+  // when a GROUP BY follows; it filters the rows before they are grouped either way.
+  if (typeof params.$q === 'string' && params.$q.trim().length > 0) {
+    sql += ` SEARCH '${params.$q.trim().replaceAll("'", "''")}'`;
+  }
+
   if (isFiniteNumber(params.$limit)) {
     sql += ` LIMIT ${params.$limit}`;
   }

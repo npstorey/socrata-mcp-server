@@ -31,5 +31,5 @@ export function installStubPortal(answer: (body: DataQueryBody) => unknown[]) {
 
 /** Whether a data query is the server's own row count (`getRowCount`). */
 export function isRowCount(body: DataQueryBody): boolean {
-  return body.query.startsWith('SELECT count(*)');
+  return body.query.startsWith('SELECT count(*)') && !body.query.includes(' OFFSET ');
 }

@@ -610,10 +610,12 @@ export async function handleSocrataTool(
         passAsOrder = undefined;
         passAsGroup = undefined;
         passAsHaving = undefined;
-        passAsQ = undefined;
+        // `q` is passed on so that the reply can say it was not applied (handleSearch).
         console.log('[handleSocrataTool] Received full SoQL query in "query" field; ignoring select/where/order/group/having/q parameters.');
-      } else if (queryField) {
-        passAsQ = queryField;
+      } else if (queryField && queryField.trim().toLowerCase() !== effectiveDatasetId.trim().toLowerCase()) {
+        // A `query` that is the dataset id names the dataset; any other is a search phrase. Beside
+        // `q`, both are sent: a row matches when it holds every word.
+        passAsQ = [...new Set([queryField.trim(), zodQ?.trim()])].filter(Boolean).join(' ');
         console.log('[handleSocrataTool] Treating "query" field as general search term mapped to $q parameter.');
       }
 

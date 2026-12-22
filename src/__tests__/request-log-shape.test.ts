@@ -273,9 +273,7 @@ describe('a request is logged by its shape, never its text (#81)', () => {
 
   it('the markers reached the portal, so they were in play', () => {
     const sent = portalRequests.join('\n');
-    // `q` is not among them: the data path's SoQL body (src/utils/api.ts, buildSoda3QueryString)
-    // carries no `$q`, so a `q` argument is logged (its shape is checked below) but never sent.
-    for (const marker of ['M81SELECT', 'M81WHERE', 'M81ORDER', 'M81SOQL', 'M81CATALOG', 'M81SEARCH', 'M81RECORD', REFUSE]) {
+    for (const marker of ['M81SELECT', 'M81WHERE', 'M81QPHRASE', 'M81ORDER', 'M81SOQL', 'M81CATALOG', 'M81SEARCH', 'M81RECORD', REFUSE]) {
       expect(sent).toContain(marker);
     }
   });
