@@ -13,7 +13,6 @@ const MISSING_BASE_URL =
 
 const DATASET_PATH_REGEX = /\/resource\/(\w{4}-\w{4})\.json$/i;
 const DATASET_ID_REGEX = /(\w{4}-\w{4})/i;
-const PAGE_SIZE_LIMIT = 50000;
 
 // Retry configuration. How long a request and a tool call may take is in ./call-budget.ts (#79).
 const MAX_RETRIES = 3;
@@ -220,19 +219,14 @@ function extractDatasetId(path: string): string {
   return match[1].toLowerCase();
 }
 
+// The page asked for is in the statement alone (LIMIT, OFFSET). SODA3 also takes a `page` object,
+// and applies it to what the statement returns, so an offset sent both ways applied twice (#114).
 function buildSoda3Payload(params: Record<string, unknown>): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
   const sql = buildSoda3QueryString(params);
   if (sql) {
     payload.query = sql;
-  }
-
-  if (params.$limit !== undefined || params.$offset !== undefined) {
-    payload.page = {
-      pageSize: clampPageSize(params.$limit),
-      pageNumber: calculatePageNumber(params.$offset, params.$limit)
-    };
   }
 
   if (typeof params.format === 'string' && params.format.trim().length > 0) {
@@ -275,20 +269,6 @@ function buildSoda3QueryString(params: Record<string, unknown>): string {
   }
 
   return sql;
-}
-
-function clampPageSize(limit: unknown): number {
-  if (!isFiniteNumber(limit)) {
-    return PAGE_SIZE_LIMIT;
-  }
-  return Math.min(Math.max(Math.trunc(limit), 1), PAGE_SIZE_LIMIT);
-}
-
-function calculatePageNumber(offset: unknown, limit: unknown): number {
-  if (!isFiniteNumber(offset) || !isFiniteNumber(limit) || limit === 0) {
-    return 1;
-  }
-  return Math.floor(Math.trunc(offset) / Math.trunc(limit)) + 1;
 }
 
 function isFiniteNumber(value: unknown): value is number {
