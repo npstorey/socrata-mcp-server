@@ -530,6 +530,29 @@ function sentBesideAStatement(params: SocrataToolParams): string[] {
   return BESIDE_A_STATEMENT.filter((name) => String(params[name] ?? '').trim() !== '');
 }
 
+/** The refusal of a `field` whose text is not a dataset id (#121). It does not repeat the text. */
+function notADatasetId(field: string): McpError {
+  return new McpError(
+    ErrorCode.InvalidParams,
+    `${field} is not a dataset id. A dataset id is four letters or digits, a hyphen, and four more, as in abcd-1234. To find one, call get_data with type "catalog" and a search phrase in query.`
+  );
+}
+
+/** The dataset id in `dataset_id`, as it was sent. Undefined without one; any other text there is refused. */
+function givenDatasetId({ dataset_id: given }: Partial<SocrataToolParams>): string | undefined {
+  if (given && !STRICT_DATASET_ID_REGEX.test(given.trim())) throw notADatasetId('dataset_id');
+  return given;
+}
+
+/** The dataset a `metadata` or `metrics` call names: in `dataset_id`, or without one in `query`. */
+function datasetNamed(params: Partial<SocrataToolParams>): string {
+  const given = givenDatasetId(params);
+  if (given) return given;
+  if (!params.query) throw new Error(`dataset_id is required for type=${params.type}`);
+  if (!STRICT_DATASET_ID_REGEX.test(params.query.trim())) throw notADatasetId('With no dataset_id, query names the dataset, and it');
+  return params.query;
+}
+
 // Main handler function that dispatches to specific handlers based on type
 // It now expects parameters already parsed by the MCP SDK according to socrataToolZodSchema.
 export async function handleSocrataTool(
@@ -545,7 +568,6 @@ export async function handleSocrataTool(
   };
 
   const type = params.type; // Directly use the parsed 'type'
-  const query = params.query; // Directly use the parsed 'query'
 
   // Every operation type addresses exactly one portal: the one this call names (`domain`, or
   // its alias `portal`), else the configured default. With neither, the call is refused here,
@@ -576,15 +598,12 @@ export async function handleSocrataTool(
         offset: modifiableParams.offset 
       });
     case 'metadata':
-      const metadataDatasetId = modifiableParams.dataset_id || query;
-      if (!metadataDatasetId) throw new Error('dataset_id is required for type=metadata');
       return handleDatasetMetadata({
-        datasetId: metadataDatasetId,
+        datasetId: datasetNamed(params),
         domain
       });
     case 'query': // This corresponds to 'data-access'
       const {
-        dataset_id: dsId,
         query: queryField,
         limit: limitField,
         offset: offsetField,
@@ -599,12 +618,15 @@ export async function handleSocrataTool(
       const isStatement = queryField !== undefined && isSoqlStatement(queryField);
 
       // A `query` beside no dataset_id names the dataset when it is a dataset id, and only then (#119).
-      let effectiveDatasetId = dsId;
+      let effectiveDatasetId = givenDatasetId(params);
       if (!effectiveDatasetId && queryField && STRICT_DATASET_ID_REGEX.test(queryField.trim())) {
         effectiveDatasetId = queryField.trim();
       }
       if (!effectiveDatasetId) {
-        throw new Error('Dataset ID (from dataset_id field, or from query field if not a SoQL SELECT) is required for type=query operation.');
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          'Dataset ID (from dataset_id field, or from query field if not a SoQL SELECT) is required for type=query operation.'
+        );
       }
 
       let passAsSoqlQuery: string | undefined = undefined;
@@ -646,10 +668,8 @@ export async function handleSocrataTool(
         notApplied: isStatement ? sentBesideAStatement(params) : []
       });
     case 'metrics':
-      const metricsDatasetId = modifiableParams.dataset_id || query;
-      if (!metricsDatasetId) throw new Error('dataset_id is required for type=metrics');
       return handleMetrics({
-        datasetId: metricsDatasetId,
+        datasetId: datasetNamed(params),
         domain
       });
     default:
