@@ -1,4 +1,5 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
+import { onlySelectedColumns } from '../utils/selected-columns.js';
 
 // Constants for Socrata API limits
 export const MAX_ROWS = 50000; // Socrata per-request hard limit
@@ -162,7 +163,7 @@ export async function handleSearch(params: {
     );
 
     const result: SearchResponse = {
-      data,
+      data: onlySelectedColumns(data, soqlQuery),
       is_sample: false,
       returned_rows: data.length,
       total_rows: data.length, // Can't determine total with custom query
@@ -180,6 +181,8 @@ export async function handleSearch(params: {
 
     return result;
   }
+
+  const asSelected = (rows: Record<string, unknown>[]) => (select ? onlySelectedColumns(rows, `SELECT ${select}`) : rows);
 
   // Get total row count first
   const totalRows = await getRowCount({ datasetId, domain, where, q });
@@ -217,7 +220,7 @@ export async function handleSearch(params: {
     );
     
     return {
-      data,
+      data: asSelected(data),
       is_sample: false,
       returned_rows: data.length,
       total_rows: totalRows,
@@ -262,7 +265,7 @@ export async function handleSearch(params: {
     const hasMore = currentOffset < totalRows;
 
     return {
-      data: allData,
+      data: asSelected(allData),
       is_sample: false,
       returned_rows: allData.length,
       total_rows: totalRows,
@@ -299,7 +302,7 @@ export async function handleSearch(params: {
   );
   
   return {
-    data,
+    data: asSelected(data),
     is_sample: true,
     returned_rows: data.length,
     total_rows: totalRows,

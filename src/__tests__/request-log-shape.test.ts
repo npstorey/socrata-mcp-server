@@ -304,7 +304,7 @@ describe('a request is logged by its shape, never its text (#81)', () => {
 
   it('what a caller receives is unchanged: the rows, and the portal refusal quoting the query', () => {
     expect(replies.query.error).toBeUndefined();
-    expect(contentText(replies.query)).toContain('row-2');
+    expect(contentText(replies.query)).toContain('second');
     expect(replies.refused.error?.message).toContain('API request failed: 400');
     expect(replies.refused.error?.message).toContain(REFUSE);
     expect(replies.badType.error?.code).toBeDefined();
