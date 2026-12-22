@@ -1,5 +1,5 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
-import { onlySelectedColumns } from '../utils/selected-columns.js';
+import { hideNested, onlySelectedColumns } from '../utils/selected-columns.js';
 
 // Constants for Socrata API limits
 export const MAX_ROWS = 50000; // Socrata per-request hard limit
@@ -21,41 +21,50 @@ function formatCount(n: number): string {
 
 // Detect whether a SoQL query uses aggregation (GROUP BY or aggregate functions)
 const AGGREGATION_PATTERN = /\b(GROUP\s+BY|COUNT\s*\(|SUM\s*\(|AVG\s*\(|MIN\s*\(|MAX\s*\()\b/i;
+// The pattern above needs a letter or digit after the parenthesis, so it misses `count(*)` and
+// `max(:updated_at)` (#116). These two read a statement with what is inside its quotes and
+// parentheses hidden. A window function (`count(*) OVER (…)`) and a set operator return raw rows.
+const AGGREGATE_CALL = /\b(COUNT|SUM|AVG|MIN|MAX)\s*\(/i;
+const STILL_RETURNS_ROWS = /\b(OVER\s*\(|UNION\b|INTERSECT\b|MINUS\b)/i;
 
 function isAggregationQuery(soql: string): boolean {
-  return AGGREGATION_PATTERN.test(soql);
+  if (AGGREGATION_PATTERN.test(soql)) return true;
+  const shown = hideNested(soql);
+  return shown !== undefined && AGGREGATE_CALL.test(shown) && !STILL_RETURNS_ROWS.test(shown);
 }
 
-// Parse the LIMIT value from a SoQL query string, returns undefined if no LIMIT clause
-function parseSoqlLimit(soql: string): number | undefined {
-  const match = soql.match(/\bLIMIT\s+(\d+)/i);
-  return match ? parseInt(match[1], 10) : undefined;
+// The LIMIT that bounds what a SoQL query returns: its last stage's, not one in an earlier stage
+// (`… |> …`), a subquery or a literal.
+function findSoqlLimit(soql: string): { rows: number; start: number; end: number } | undefined {
+  const shown = hideNested(soql) ?? soql;
+  const stage = shown.lastIndexOf('|>') + 1;
+  const match = /\bLIMIT\s+(\d+)/i.exec(shown.slice(stage));
+  if (!match) return undefined;
+  const start = stage + match.index;
+  return { rows: parseInt(match[1], 10), start, end: start + match[0].length };
 }
 
-// Replace or append a LIMIT clause in a SoQL query
-function setSoqlLimit(soql: string, limit: number): string {
-  if (/\bLIMIT\s+\d+/i.test(soql)) {
-    return soql.replace(/\bLIMIT\s+\d+/i, `LIMIT ${limit}`);
-  }
-  return `${soql.trimEnd()} LIMIT ${limit}`;
-}
-
-// Clamp a raw (non-aggregation) SoQL query's LIMIT to the cap (maxRawRows).
-// Returns { query, clamped } where clamped is true if the limit was reduced or added.
+// Bound a raw (non-aggregation) SoQL query by the cap (maxRawRows). The query sent asks for one row
+// more than the cap, which is how the reply can tell a result the cap cut from one that just fits
+// (#116). `clamped` is true if the LIMIT was reduced or added.
 function clampRawQueryLimit(soql: string, cap: number): { query: string; clamped: boolean; originalLimit?: number } {
   if (isAggregationQuery(soql)) {
     return { query: soql, clamped: false };
   }
 
-  const existingLimit = parseSoqlLimit(soql);
+  const existing = findSoqlLimit(soql);
 
-  if (existingLimit === undefined) {
+  if (existing === undefined) {
     // No LIMIT on a raw query — add safety default
-    return { query: setSoqlLimit(soql, cap), clamped: true };
+    return { query: `${soql.trimEnd()} LIMIT ${cap + 1}`, clamped: true };
   }
 
-  if (existingLimit > cap) {
-    return { query: setSoqlLimit(soql, cap), clamped: true, originalLimit: existingLimit };
+  if (existing.rows > cap) {
+    return {
+      query: `${soql.slice(0, existing.start)}LIMIT ${cap + 1}${soql.slice(existing.end)}`,
+      clamped: true,
+      originalLimit: existing.rows
+    };
   }
 
   return { query: soql, clamped: false };
@@ -86,8 +95,22 @@ function noMatchNote(params: { q?: string; where?: string }, totalRows: number, 
   };
 }
 
-const Q_NOT_APPLIED =
-  "q was not applied, because query is a full SoQL statement. To apply it, add SEARCH '<phrase>' to the statement, after ORDER BY and before LIMIT; or leave query out and send q with select, where, group, having and order.";
+// What a reply says of the parameters a caller sent beside a full SoQL statement (#88, #116).
+function notAppliedNote(names: string[]): { search_note?: string } {
+  if (names.length === 0) return {};
+  const one = names.length === 1;
+  const listed = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const steps: string[] = [];
+  if (names.includes('q')) {
+    steps.push("To apply q, add SEARCH '<phrase>' to the statement, after ORDER BY and before LIMIT.");
+  }
+  if (names.some((name) => name !== 'q')) {
+    steps.push(`To apply ${one ? 'it' : names.includes('q') ? 'the rest' : 'them'}, write ${one ? 'it' : 'each'} into the statement as its own clause.`);
+  }
+  return {
+    search_note: `${listed} ${one ? 'was' : 'were'} not applied, because query is a full SoQL statement. ${steps.join(' ')} Or leave query out: without a statement, the parameters are applied.`
+  };
+}
 
 // Helper function to get total row count for a dataset
 export async function getRowCount(params: {
@@ -129,6 +152,8 @@ export async function handleSearch(params: {
   group?: string;
   having?: string;
   q?: string;
+  /** Beside `soqlQuery`: the parameters the caller sent that the statement leaves unapplied. */
+  notApplied?: string[];
 }): Promise<SearchResponse> {
   const {
     datasetId,
@@ -141,14 +166,15 @@ export async function handleSearch(params: {
     order,
     group,
     having,
-    q
+    q,
+    notApplied = []
   } = params;
   const MAX_RAW_ROWS = maxRawRows();
 
   // If a full SoQL query is provided, we can't easily determine row count
   // So we'll fetch with the query and check results
   if (soqlQuery && soqlQuery.trim().length > 0) {
-    // Clamp raw (non-aggregation) queries to MAX_RAW_ROWS
+    // Bound raw (non-aggregation) queries by MAX_RAW_ROWS
     const { query: clampedQuery, clamped, originalLimit } = clampRawQueryLimit(soqlQuery, MAX_RAW_ROWS);
 
     const apiParams: Record<string, unknown> = {
@@ -156,27 +182,27 @@ export async function handleSearch(params: {
     };
 
     const baseUrl = `https://${domain}`;
-    const data = await fetchFromSocrataApi<Record<string, unknown>[]>(
+    const answered = await fetchFromSocrataApi<Record<string, unknown>[]>(
       `/resource/${datasetId}.json`,
       apiParams,
       baseUrl
     );
+    const cut = clamped && answered.length > MAX_RAW_ROWS;
+    const data = cut ? answered.slice(0, MAX_RAW_ROWS) : answered;
 
     const result: SearchResponse = {
       data: onlySelectedColumns(data, soqlQuery),
       is_sample: false,
       returned_rows: data.length,
       total_rows: data.length, // Can't determine total with custom query
-      has_more: data.length === MAX_ROWS // Might have more if we hit the limit
+      has_more: data.length === MAX_ROWS, // Might have more if we hit the limit
+      ...notAppliedNote(notApplied)
     };
 
-    if (clamped) {
-      (result as any).limit_note = originalLimit
+    if (cut) {
+      result.limit_note = originalLimit
         ? `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (requested ${formatCount(originalLimit)}). Use aggregation (GROUP BY) to analyze the full dataset.`
         : `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (safety default). Use aggregation (GROUP BY) to analyze the full dataset, or add an explicit LIMIT if you need fewer rows.`;
-    }
-    if (q) {
-      result.search_note = Q_NOT_APPLIED;
     }
 
     return result;
@@ -191,8 +217,10 @@ export async function handleSearch(params: {
   const requestAll = limit === 'all';
   // A limit above the cap is reduced to it, and the result says so when the cap left rows out.
   const userLimit = typeof limit === 'number' ? Math.min(limit, MAX_RAW_ROWS) : undefined;
-  const reduced =
-    typeof limit === 'number' && limit > MAX_RAW_ROWS && totalRows - offset > MAX_RAW_ROWS
+  // `totalRows` counts rows before any grouping, so a query that groups many rows into a few is
+  // told by the rows it returned (#116).
+  const reduced = (returnedRows: number) =>
+    typeof limit === 'number' && limit > MAX_RAW_ROWS && totalRows - offset > MAX_RAW_ROWS && returnedRows >= MAX_RAW_ROWS
       ? {
           limit_note: `Results limited to ${formatCount(MAX_RAW_ROWS)} rows per call (requested ${formatCount(limit)}). Use aggregation (GROUP BY) to analyze the full dataset, or page with offset.`
         }
@@ -224,7 +252,7 @@ export async function handleSearch(params: {
       is_sample: false,
       returned_rows: data.length,
       total_rows: totalRows,
-      ...reduced,
+      ...reduced(data.length),
       ...noMatchNote(params, totalRows, data.length)
     };
   }
@@ -308,6 +336,6 @@ export async function handleSearch(params: {
     total_rows: totalRows,
     has_more: offset + data.length < totalRows,
     next_offset: offset + data.length < totalRows ? offset + data.length : undefined,
-    ...reduced
+    ...reduced(data.length)
   };
 }

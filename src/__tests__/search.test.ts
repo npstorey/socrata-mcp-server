@@ -437,7 +437,7 @@ describe('Search Tool', () => {
       const result = await handleSearch({
         datasetId: 'max-rows-dataset',
         domain: 'data.test.gov',
-        soqlQuery: 'SELECT * FROM dataset'
+        soqlQuery: 'SELECT id, count(*) GROUP BY id'
       });
 
       expect(result).toEqual({
@@ -445,8 +445,7 @@ describe('Search Tool', () => {
         is_sample: false,
         returned_rows: MAX_ROWS,
         total_rows: MAX_ROWS,
-        has_more: true, // Indicates there might be more data
-        limit_note: expect.stringContaining('Results limited to')
+        has_more: true // Indicates there might be more data
       });
     });
 
@@ -482,9 +481,11 @@ describe('Search Tool', () => {
       process.env.MAX_RAW_ROWS = '3';
       try {
         const mockFetch = vi.mocked(api.fetchFromSocrataApi);
-        mockFetch.mockResolvedValueOnce([{ unique_key: '1' }]);
+        // One row more than the cap is asked for, and the reply holds the cap (#116).
+        mockFetch.mockResolvedValueOnce(['1', '2', '3', '4'].map((unique_key) => ({ unique_key })));
         const result = await handleSearch({ datasetId: 'abcd-1234', domain: 'data.test.gov', soqlQuery: 'SELECT unique_key' });
-        expect(mockFetch).toHaveBeenLastCalledWith('/resource/abcd-1234.json', { $query: 'SELECT unique_key LIMIT 3' }, 'https://data.test.gov');
+        expect(result.returned_rows).toBe(3);
+        expect(mockFetch).toHaveBeenLastCalledWith('/resource/abcd-1234.json', { $query: 'SELECT unique_key LIMIT 4' }, 'https://data.test.gov');
         expect(result.limit_note).toContain('Results limited to 3 rows');
       } finally {
         delete process.env.MAX_RAW_ROWS;

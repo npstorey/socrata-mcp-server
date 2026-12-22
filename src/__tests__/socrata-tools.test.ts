@@ -272,11 +272,11 @@ describe('Socrata Tools', () => {
       });
 
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledTimes(1);
-      // Raw query gets safety LIMIT appended by clampRawQueryLimit
+      // Raw query gets safety LIMIT appended by clampRawQueryLimit: the cap and one row more (#116)
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledWith(
         '/resource/abc-123.json',
         expect.objectContaining({
-          $query: 'SELECT * WHERE amount > 1000 LIMIT 10000'
+          $query: 'SELECT * WHERE amount > 1000 LIMIT 10001'
         }),
         'https://data.cityofchicago.org'
       );

@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleSocrataTool, socrataToolZodSchema } from '../tools/socrata-tools.js';
+import { isSoqlStatement } from '../utils/soql-statement.js';
 import type { SearchResponse } from '../tools/search.js';
 import { installStubPortal, isRowCount, type DataQueryBody } from './stub-portal.js';
 import { misclassifyingWordsIn } from './misclassifying-words.js';
@@ -166,6 +167,7 @@ describe('a SoQL statement still runs as a statement', () => {
     'select distinct boro, dba',
     'SELECT NOT flagged',
     "SELECT CASE WHEN boro = 'Queens' THEN 'q' END AS k",
+    'SELECT CASE WHEN flagged THEN boro END AS k',
     'SELECT upper(boro) AS b',
     'SELECT boro FROM @wxyz-5678',
     "SELECT boro WHERE boro = 'Queens'",
@@ -195,6 +197,14 @@ describe('a SoQL statement still runs as a statement', () => {
     expect(statements()[0].startsWith(query.trim())).toBe(true);
     // The same test decides whether a query names the dataset.
     await expect(ask({ query, dataset_id: undefined })).rejects.toThrow('Dataset ID');
+  });
+
+  it('a long text is read in well under a second', async () => {
+    for (const query of ['select a b ' + 'case when '.repeat(20_000), 'select ' + "a-'".repeat(20_000), 'select' + ' '.repeat(50_000)]) {
+      const started = performance.now();
+      isSoqlStatement(query);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
   });
 
   it('a statement with a mistake in it is still sent, so the portal can say what is wrong', async () => {
