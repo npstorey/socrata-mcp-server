@@ -18,12 +18,13 @@ export interface DocumentRetrievalRequest {
 export type DocumentRetrievalResponse = any[];
 
 /**
- * Generate cache key for a request
+ * Generate cache key for a request. The portal is part of it: two portals can hold the same
+ * dataset id and row id, and a cached row answers only the portal it came from (#68).
  */
-function getCacheKey(datasetId: string, ids: string[]): string {
+function getCacheKey(domain: string, datasetId: string, ids: string[]): string {
   // Sort IDs to ensure consistent cache keys
   const sortedIds = [...ids].sort();
-  return `${datasetId}:${JSON.stringify(sortedIds)}`;
+  return JSON.stringify([domain, datasetId, sortedIds]);
 }
 
 /**
@@ -133,7 +134,7 @@ export async function retrieveDocuments(
   const requestedIds = ids;
   
   // Check cache first
-  const cacheKey = getCacheKey(datasetId, requestedIds);
+  const cacheKey = getCacheKey(domain, datasetId, requestedIds);
   const cachedResult = documentCache.get(cacheKey);
   
   if (cachedResult) {
