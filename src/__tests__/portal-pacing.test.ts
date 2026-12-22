@@ -7,10 +7,17 @@
  * (https://dev.socrata.com/docs/app-tokens), so the gap is the operator's to set and is off by
  * default (src/utils/portal-pacing.ts).
  *
- * Loopback origins stand in for the portal, as in slow-portal.test.ts.
+ * Loopback origins stand in for the portal, as in slow-portal.test.ts, except in the two cases that
+ * time one request against the next. Those run on a fake clock and read when each request is sent.
+ *
+ * MEASURED 2026-12-22 for #117, over 84 runs on a loaded laptop: the turns were 200 ms apart in every
+ * run, and a request reached a loopback server from 0 to 392 ms after its turn. The gap between two
+ * arrivals is the gap between their turns plus the difference of those two delays, so it fell short
+ * whenever the first request of a pair was held up more than the second.
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, onTestFinished, vi } from 'vitest';
 import http from 'node:http';
+import axios from 'axios';
 import { fetchFromSocrataApi } from '../utils/api.js';
 import { withCallLimit } from '../utils/call-budget.js';
 import { McpError, ErrorCode } from '../utils/mcp-errors.js';
@@ -67,6 +74,20 @@ async function refusalOf(call: Promise<unknown>): Promise<Error> {
     return error as Error;
   }
   throw new Error('the call answered; a refusal was expected');
+}
+
+/** When each request to a data path was handed to axios's adapter, by the test's own clock. */
+function recordSends(): number[] {
+  const sends: number[] = [];
+  const saved = axios.defaults.adapter;
+  axios.defaults.adapter = async (config) => {
+    sends.push(Date.now());
+    return { data: [{ n: '1' }], status: 200, statusText: 'OK', headers: {}, config };
+  };
+  onTestFinished(() => {
+    axios.defaults.adapter = saved;
+  });
+  return sends;
 }
 
 function gaps(times: number[]): number[] {
@@ -144,21 +165,32 @@ describe('requests to a portal', () => {
     resetPacing();
   });
 
-  it('are sent back to back when no gap is set', async () => {
-    for (let i = 0; i < 3; i++) await fetchFromSocrataApi(DATA_PATH, {}, origin.base);
-    expect(origin.arrivals).toHaveLength(3);
-    for (const gap of gaps(origin.arrivals)) expect(gap).toBeLessThan(150);
-  });
+  describe('on a fake clock', () => {
+    const PORTAL = 'https://portal.example.test';
+    const threeAtOnce = () =>
+      Promise.all([0, 1, 2].map(() => withCallLimit(() => fetchFromSocrataApi(DATA_PATH, {}, PORTAL), 5_000)));
 
-  it('are spaced by the gap when one is set, including requests from calls running at once', async () => {
-    vi.stubEnv(MIN_INTERVAL_ENV, '200');
-    await Promise.all(
-      [0, 1, 2].map(() =>
-        withCallLimit(() => fetchFromSocrataApi(DATA_PATH, {}, origin.base), 5_000)
-      )
-    );
-    expect(origin.arrivals).toHaveLength(3);
-    for (const gap of gaps(origin.arrivals)) expect(gap).toBeGreaterThanOrEqual(190);
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: 1_000_000 });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('are sent back to back when no gap is set', async () => {
+      const sends = recordSends();
+      await threeAtOnce();
+      expect(sends).toEqual([1_000_000, 1_000_000, 1_000_000]);
+    });
+
+    it('are spaced by the gap when one is set, including requests from calls running at once', async () => {
+      vi.stubEnv(MIN_INTERVAL_ENV, '200');
+      const sends = recordSends();
+      const calls = threeAtOnce();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await calls;
+      expect(sends).toEqual([1_000_000, 1_000_200, 1_000_400]);
+    });
   });
 
   it('that would have no turn inside the call are refused, unsent, in words the website does not misread', async () => {

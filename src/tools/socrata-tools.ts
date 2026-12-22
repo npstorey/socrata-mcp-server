@@ -13,6 +13,7 @@ import {
 } from '../utils/api.js';
 import axios from 'axios';
 import { allowanceMs, timeBounds } from '../utils/call-budget.js';
+import { isSoqlStatement } from '../utils/soql-statement.js';
 import { handleSearch, maxRawRows } from './search.js';
 import { retrieveDocuments } from './document-retrieval.js';
 // import { McpToolHandlerContext } from '@modelcontextprotocol/sdk/types.js'; // Removed incorrect import
@@ -521,6 +522,14 @@ export const FETCH_TOOL: ToolWithHandler = {
   handler: handleFetchTool as (params: Record<string, unknown>) => Promise<unknown>
 };
 
+// The parameters a full SoQL statement in `query` leaves unapplied.
+const BESIDE_A_STATEMENT = ['q', 'select', 'where', 'group', 'having', 'order', 'limit', 'offset'] as const;
+
+/** Those of them in `params` with a value: the call's own, before any default is filled in (#116). */
+function sentBesideAStatement(params: SocrataToolParams): string[] {
+  return BESIDE_A_STATEMENT.filter((name) => String(params[name] ?? '').trim() !== '');
+}
+
 // Main handler function that dispatches to specific handlers based on type
 // It now expects parameters already parsed by the MCP SDK according to socrataToolZodSchema.
 export async function handleSocrataTool(
@@ -587,8 +596,11 @@ export async function handleSocrataTool(
         q: zodQ
       } = modifiableParams;
 
+      const isStatement = queryField !== undefined && isSoqlStatement(queryField);
+
+      // A `query` beside no dataset_id names the dataset, unless it is a statement or several words.
       let effectiveDatasetId = dsId;
-      if (!effectiveDatasetId && queryField && !/^\s*select/i.test(queryField)) {
+      if (!effectiveDatasetId && queryField && !isStatement && !/\s/.test(queryField.trim())) {
         effectiveDatasetId = queryField;
       }
       if (!effectiveDatasetId) {
@@ -603,15 +615,15 @@ export async function handleSocrataTool(
       let passAsHaving = havingField;
       let passAsQ = zodQ;
 
-      if (queryField && /^\s*select/i.test(queryField)) {
+      if (isStatement) {
         passAsSoqlQuery = queryField;
         passAsSelect = undefined;
         passAsWhere = undefined;
         passAsOrder = undefined;
         passAsGroup = undefined;
         passAsHaving = undefined;
-        // `q` is passed on so that the reply can say it was not applied (handleSearch).
-        console.log('[handleSocrataTool] Received full SoQL query in "query" field; ignoring select/where/order/group/having/q parameters.');
+        passAsQ = undefined;
+        console.log('[handleSocrataTool] Received full SoQL query in "query" field; ignoring q/select/where/group/having/order/limit/offset parameters.');
       } else if (queryField && queryField.trim().toLowerCase() !== effectiveDatasetId.trim().toLowerCase()) {
         // A `query` that is the dataset id names the dataset; any other is a search phrase. Beside
         // `q`, both are sent: a row matches when it holds every word.
@@ -630,7 +642,8 @@ export async function handleSocrataTool(
         order: passAsOrder,
         group: passAsGroup,
         having: passAsHaving,
-        q: passAsQ
+        q: passAsQ,
+        notApplied: isStatement ? sentBesideAStatement(params) : []
       });
     case 'metrics':
       const metricsDatasetId = modifiableParams.dataset_id || query;

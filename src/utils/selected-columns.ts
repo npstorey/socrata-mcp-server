@@ -19,7 +19,7 @@
 const HIDDEN = '#';
 
 /** `text` with what is inside its parentheses, quotes and backticks hidden, at the same length. */
-function hideNested(text: string): string | undefined {
+export function hideNested(text: string): string | undefined {
   let shown = '';
   let depth = 0;
   let quote = '';
