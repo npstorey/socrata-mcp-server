@@ -51,10 +51,10 @@ describe('limit_note: only on a reply the cap cut', () => {
     'SELECT sum((a + b)) AS total',
     "SELECT count(*) WHERE boro = 'Queens'",
     'SELECT count(id)'
-  ])('an aggregate is sent as written, with no note: %s', async (query) => {
+  ])('an aggregate that answers one row carries no note: %s', async (query) => {
     held = 1;
     const reply = await ask({ query });
-    expect(statements()).toEqual([query]);
+    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
     expect(reply.returned_rows).toBe(1);
     expect(reply).not.toHaveProperty('limit_note');
   });
@@ -64,7 +64,7 @@ describe('limit_note: only on a reply the cap cut', () => {
     ['an aggregate named in a literal', "SELECT boro WHERE note = 'count(*)'"],
     ['an aggregate in a subquery', 'SELECT boro WHERE id IN (SELECT max(:id) FROM @wxyz-5678)'],
     ['an aggregate in one part of a union', 'SELECT count(*) UNION SELECT n FROM @wxyz-5678', ' |> SELECT :*, *']
-  ])('%s is not an aggregate statement: it keeps the cap', async (_label, query, stage = '') => {
+  ])('%s: the note says what a statement of raw rows can do', async (_label, query, stage = '') => {
     const reply = await ask({ query });
     expect(statements()).toEqual([`${query}${stage} LIMIT ${CAP + 1}`]);
     expect(reply.returned_rows).toBe(CAP);

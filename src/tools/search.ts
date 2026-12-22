@@ -6,8 +6,8 @@ import { groupsItsRows, returnsFewerThanMatch } from '../utils/soql-shape.js';
 // Constants for Socrata API limits
 export const MAX_ROWS = 50000; // Socrata per-request hard limit
 export const DEFAULT_PREVIEW_ROWS = 1000; // Default preview size for large datasets
-// The most rows one query returns (#77): the cap on `limit`, on "all", and on a non-aggregating
-// SoQL query. 10,000 is what the skill guidance tells a model never to exceed in one call. A
+// The most rows one query returns (#77): the cap on `limit`, on "all", and on a SoQL statement.
+// 10,000 is what the skill guidance tells a model never to exceed in one call. A
 // larger `limit` is reduced to it, with a `limit_note`; "all" means every matching row from
 // `offset` up to it, with `next_offset` when more remain. "all" used to page through up to
 // 100,000 rows (ROW_FETCH_CAP, now retired) into one result. Read per call, not at import:
@@ -19,21 +19,6 @@ export function maxRawRows(): number {
 
 function formatCount(n: number): string {
   return n.toLocaleString('en-US');
-}
-
-// Bound a raw (non-aggregation) SoQL query by the cap (maxRawRows). The query sent asks for one row
-// more than the cap, which is how the reply can tell a result the cap cut from one that just fits
-// (#116). `clamped` is true if the LIMIT was reduced or added.
-function clampRawQueryLimit(soql: string, cap: number): { query: string; clamped: boolean; originalLimit?: number } {
-  if (groupsItsRows(soql)) {
-    return { query: soql, clamped: false };
-  }
-
-  const existing = ownLimit(soql);
-  if (existing !== undefined && existing <= cap) {
-    return { query: soql, clamped: false };
-  }
-  return { query: limitTo(soql, cap + 1), clamped: true, originalLimit: existing };
 }
 
 // Response type with metadata
@@ -194,14 +179,14 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
   } = params;
   const MAX_RAW_ROWS = maxRawRows();
 
-  // If a full SoQL query is provided, we can't easily determine row count
-  // So we'll fetch with the query and check results
+  // A full SoQL statement is held to the cap by its LIMIT. It asks for one row more than the cap,
+  // which tells a result the cap cut from one that just fits (#116) with no count sent.
   if (soqlQuery && soqlQuery.trim().length > 0) {
-    // Bound raw (non-aggregation) queries by MAX_RAW_ROWS
-    const { query: clampedQuery, clamped, originalLimit } = clampRawQueryLimit(soqlQuery, MAX_RAW_ROWS);
+    const own = ownLimit(soqlQuery);
+    const bounded = own === undefined || own > MAX_RAW_ROWS;
 
     const apiParams: Record<string, unknown> = {
-      $query: clampedQuery
+      $query: bounded ? limitTo(soqlQuery, MAX_RAW_ROWS + 1) : soqlQuery
     };
 
     const baseUrl = `https://${domain}`;
@@ -210,10 +195,8 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
       apiParams,
       baseUrl
     );
-    const cut = clamped && answered.length > MAX_RAW_ROWS;
-    const data = cut ? answered.slice(0, MAX_RAW_ROWS) : answered;
-    // A statement sent as written may still stop at the portal's own limit.
-    const hasMore = clamped ? cut : data.length === MAX_ROWS;
+    const hasMore = answered.length > MAX_RAW_ROWS;
+    const data = hasMore ? answered.slice(0, MAX_RAW_ROWS) : answered;
 
     const result: SearchResponse = {
       data: onlySelectedColumns(data, soqlQuery),
@@ -224,10 +207,12 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
       ...notAppliedNote(notApplied)
     };
 
-    if (cut) {
-      result.limit_note = originalLimit
-        ? `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (requested ${formatCount(originalLimit)}). Use aggregation (GROUP BY) to analyze the full dataset.`
-        : `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (safety default). Use aggregation (GROUP BY) to analyze the full dataset, or add an explicit LIMIT if you need fewer rows.`;
+    if (hasMore) {
+      const limited = `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (${own === undefined ? 'safety default' : `requested ${formatCount(own)}`}).`;
+      const next = groupsItsRows(soqlQuery)
+        ? 'To read the rest, page with ORDER BY, LIMIT and OFFSET in the statement.'
+        : `Use aggregation (GROUP BY) to analyze the full dataset${own === undefined ? ', or add an explicit LIMIT if you need fewer rows' : ''}.`;
+      result.limit_note = `${limited} ${next}`;
     }
 
     return result;

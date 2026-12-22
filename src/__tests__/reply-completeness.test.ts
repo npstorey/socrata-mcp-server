@@ -171,9 +171,20 @@ describe('a statement that returns raw rows is held to the cap', () => {
     'SELECT count(*) OVER () AS n, sum(score) AS s',
     'SELECT round(sum(score), 0)',
     "SELECT count(id) FILTER (WHERE boro = 'Queens')"
-  ])('an aggregate is sent as written: %s', async (query) => {
-    await ask({ query });
-    expect(statements()).toEqual([query]);
+  ])('and so is one that groups them: %s', async (query) => {
+    held = CAP;
+    const whole = await ask({ query });
+    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
+    expect(whole).toMatchObject({ returned_rows: CAP, has_more: false, total_rows: CAP });
+    expect(whole).not.toHaveProperty('limit_note');
+
+    held = CAP + 1;
+    const cut = await ask({ query });
+    expect(cut).toMatchObject({ returned_rows: CAP, has_more: true });
+    expect(cut).not.toHaveProperty('total_rows');
+    expect(cut.limit_note).toContain(`Results limited to ${CAP} rows (safety default)`);
+    expect(cut.limit_note, 'it groups its rows already').not.toContain('Use aggregation');
+    expect(misclassifyingWordsIn(cut.limit_note ?? ''), cut.limit_note).toEqual([]);
   });
 
   it('a long text is read in well under a second', () => {
