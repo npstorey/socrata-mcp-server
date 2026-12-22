@@ -1,7 +1,7 @@
 /**
  * The server's row limit applies to every statement it sends (#121).
  *
- * The stub portal holds `HELD` rows and yields what a portal yields for the statement it was sent
+ * The stub portal holds `held` rows and yields what a portal yields for the statement it was sent
  * (`rowsYielded`), so each case checks how many rows were asked for, as well as the text.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,20 +12,21 @@ import { rowsYielded } from './portal-rows.js';
 import { installStubPortal, isRowCount, type DataQueryBody } from './stub-portal.js';
 
 const CAP = 5;
-const HELD = 100;
 
 let portal: ReturnType<typeof installStubPortal>;
 let yielded: number[];
+let held: number;
 
 function answer(body: DataQueryBody): unknown[] {
-  if (isRowCount(body)) return [{ count: String(HELD) }];
-  yielded.push(rowsYielded(body.query, HELD));
+  if (isRowCount(body)) return [{ count: String(held) }];
+  yielded.push(rowsYielded(body.query, held));
   return Array.from({ length: yielded.at(-1)! }, (_, i) => ({ n: String(i) }));
 }
 
 beforeEach(() => {
   vi.stubEnv('MAX_RAW_ROWS', String(CAP));
   yielded = [];
+  held = 100;
   portal = installStubPortal(answer);
 });
 afterEach(() => {
@@ -118,6 +119,21 @@ describe('a union: the limit is on all of it, in a stage of its own', () => {
     expect(sent().replace(ADDED_TO_A_UNION, '')).toBe(query);
     expect(reply).toMatchObject({ returned_rows: CAP, has_more: true });
     expect(reply.limit_note).toContain('safety default');
+  });
+
+  it('up to the cap: whole, unless a LIMIT on the last part may have left rows out', async () => {
+    held = 2;
+    expect(await ask({ query: 'SELECT boro LIMIT 1 UNION ALL SELECT boro FROM @wxyz-5678' })).toMatchObject({
+      returned_rows: 3,
+      has_more: false,
+      total_rows: 3
+    });
+    for (const query of ['SELECT boro UNION ALL SELECT boro FROM @wxyz-5678 LIMIT 1', 'SELECT boro UNION ALL SELECT boro FROM @wxyz-5678 LIMIT 1 -- x']) {
+      const reply = await ask({ query });
+      expect(reply.returned_rows).toBe(3);
+      expect(reply).not.toHaveProperty('has_more');
+      expect(reply).not.toHaveProperty('total_rows');
+    }
   });
 
   it('a union in an earlier stage takes the limit of the last stage', async () => {

@@ -28,6 +28,7 @@ export interface SearchResponse {
   returned_rows: number;
   /** Every row the query has, across pages. Left out when this reply does not know it (#119). */
   total_rows?: number;
+  /** Whether more rows remain than were returned. Left out when this reply does not say (#121). */
   has_more?: boolean;
   next_offset?: number;
   limit_note?: string;
@@ -179,14 +180,14 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
   } = params;
   const MAX_RAW_ROWS = maxRawRows();
 
-  // A full SoQL statement is held to the cap by its LIMIT. It asks for one row more than the cap,
-  // which tells a result the cap cut from one that just fits (#116) with no count sent.
+  // A full SoQL statement returns the rows its LIMIT asks for, up to the cap. It is sent asking for
+  // one row more, which says whether more remain (#116, #121) with no count sent.
   if (soqlQuery && soqlQuery.trim().length > 0) {
-    const own = ownLimit(soqlQuery);
-    const bounded = own === undefined || own > MAX_RAW_ROWS;
+    const { rows: own, ofLastPart } = ownLimit(soqlQuery);
+    const most = Math.min(own ?? MAX_RAW_ROWS, MAX_RAW_ROWS);
 
     const apiParams: Record<string, unknown> = {
-      $query: bounded ? limitTo(soqlQuery, MAX_RAW_ROWS + 1) : soqlQuery
+      $query: limitTo(soqlQuery, most + 1)
     };
 
     const baseUrl = `https://${domain}`;
@@ -195,19 +196,21 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
       apiParams,
       baseUrl
     );
-    const hasMore = answered.length > MAX_RAW_ROWS;
-    const data = hasMore ? answered.slice(0, MAX_RAW_ROWS) : answered;
+    const hasMore = answered.length > most;
+    const data = hasMore ? answered.slice(0, most) : answered;
+    // A LIMIT on the last part of a union may have left rows out, and one row more would be a row of
+    // that part, not of the whole: neither field is stated then.
+    const whole = ofLastPart !== undefined ? {} : { total_rows: data.length, has_more: false };
 
     const result: SearchResponse = {
       data: onlySelectedColumns(data, soqlQuery),
       is_sample: false,
       returned_rows: data.length,
-      ...(hasMore ? {} : { total_rows: data.length }), // Not known when more remain: no count is sent
-      has_more: hasMore,
+      ...(hasMore ? { has_more: true } : whole),
       ...notAppliedNote(notApplied)
     };
 
-    if (hasMore) {
+    if (hasMore && own !== most) {
       const limited = `Results limited to ${formatCount(MAX_RAW_ROWS)} rows (${own === undefined ? 'safety default' : `requested ${formatCount(own)}`}).`;
       const next = groupsItsRows(soqlQuery)
         ? 'To read the rest, page with ORDER BY, LIMIT and OFFSET in the statement.'

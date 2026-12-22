@@ -108,7 +108,7 @@ describe('a query that is the dataset id is not a phrase', () => {
 describe('the reply says what became of the phrase', () => {
   it('q beside a full SoQL query: not applied, and how to apply it', async () => {
     const reply = await ask({ query: 'SELECT boro LIMIT 2', q: 'pizza' });
-    expect(statements()).toEqual(['SELECT boro LIMIT 2']);
+    expect(statements()).toEqual(['SELECT boro LIMIT 3']);
     expect(reply.search_note).toContain('q was not applied');
     expect(reply.search_note).toContain('SEARCH');
     expect(reply.search_note).toContain('after ORDER BY and before LIMIT');

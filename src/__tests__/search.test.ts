@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { handleSearch, getRowCount, MAX_ROWS, DEFAULT_PREVIEW_ROWS, maxRawRows } from '../tools/search.js';
+import { handleSearch, getRowCount, DEFAULT_PREVIEW_ROWS, maxRawRows } from '../tools/search.js';
 import * as api from '../utils/api.js';
 
 // Mock the API module
@@ -293,7 +293,7 @@ describe('Search Tool', () => {
       expect(mockFetch).toHaveBeenCalledWith(
         '/resource/soql-dataset.json',
         {
-          $query: 'SELECT * WHERE category = "test" LIMIT 42'
+          $query: 'SELECT * WHERE category = "test" LIMIT 43'
         },
         'https://data.test.gov'
       );

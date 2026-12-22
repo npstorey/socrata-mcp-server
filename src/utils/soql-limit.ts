@@ -47,10 +47,10 @@ function read(statement: string): ReadStatement {
   };
 }
 
-/** The rows `statement` limits itself to. A union has no limit of its own, only its parts have. */
-export function ownLimit(statement: string): number | undefined {
+/** The LIMIT `statement` ends with. In a union it belongs to the last part, and says nothing of the whole. */
+export function ownLimit(statement: string): { rows?: number; ofLastPart?: number } {
   const { isUnion, limit } = read(statement);
-  return isUnion ? undefined : limit?.rows;
+  return isUnion ? { ofLastPart: limit?.rows } : { rows: limit?.rows };
 }
 
 /** `statement` with `limit` (`LIMIT 5`, `LIMIT 5 OFFSET 2`) after its last clause. */
