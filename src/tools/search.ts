@@ -1,5 +1,6 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
 import { hideNested, onlySelectedColumns } from '../utils/selected-columns.js';
+import { groupsItsRows, returnsFewerThanMatch } from '../utils/soql-shape.js';
 
 // Constants for Socrata API limits
 export const MAX_ROWS = 50000; // Socrata per-request hard limit
@@ -19,20 +20,6 @@ function formatCount(n: number): string {
   return n.toLocaleString('en-US');
 }
 
-// Detect whether a SoQL query uses aggregation (GROUP BY or aggregate functions)
-const AGGREGATION_PATTERN = /\b(GROUP\s+BY|COUNT\s*\(|SUM\s*\(|AVG\s*\(|MIN\s*\(|MAX\s*\()\b/i;
-// The pattern above needs a letter or digit after the parenthesis, so it misses `count(*)` and
-// `max(:updated_at)` (#116). These two read a statement with what is inside its quotes and
-// parentheses hidden. A window function (`count(*) OVER (…)`) and a set operator return raw rows.
-const AGGREGATE_CALL = /\b(COUNT|SUM|AVG|MIN|MAX)\s*\(/i;
-const STILL_RETURNS_ROWS = /\b(OVER\s*\(|UNION\b|INTERSECT\b|MINUS\b)/i;
-
-function isAggregationQuery(soql: string): boolean {
-  if (AGGREGATION_PATTERN.test(soql)) return true;
-  const shown = hideNested(soql);
-  return shown !== undefined && AGGREGATE_CALL.test(shown) && !STILL_RETURNS_ROWS.test(shown);
-}
-
 // The LIMIT that bounds what a SoQL query returns: its last stage's, not one in an earlier stage
 // (`… |> …`), a subquery or a literal.
 function findSoqlLimit(soql: string): { rows: number; start: number; end: number } | undefined {
@@ -48,7 +35,7 @@ function findSoqlLimit(soql: string): { rows: number; start: number; end: number
 // more than the cap, which is how the reply can tell a result the cap cut from one that just fits
 // (#116). `clamped` is true if the LIMIT was reduced or added.
 function clampRawQueryLimit(soql: string, cap: number): { query: string; clamped: boolean; originalLimit?: number } {
-  if (isAggregationQuery(soql)) {
+  if (groupsItsRows(soql)) {
     return { query: soql, clamped: false };
   }
 
@@ -75,7 +62,8 @@ export interface SearchResponse {
   data: any[];
   is_sample: boolean;
   returned_rows: number;
-  total_rows: number;
+  /** Every row the query has, across pages. Left out when this reply does not know it (#119). */
+  total_rows?: number;
   has_more?: boolean;
   next_offset?: number;
   limit_note?: string;
@@ -139,8 +127,7 @@ export async function getRowCount(params: {
   return parseInt(response[0]?.count || '0', 10);
 }
 
-// Enhanced search handler with pagination and metadata
-export async function handleSearch(params: {
+interface SearchParams {
   datasetId: string;
   domain: string;
   soqlQuery?: string;
@@ -154,7 +141,67 @@ export async function handleSearch(params: {
   q?: string;
   /** Beside `soqlQuery`: the parameters the caller sent that the statement leaves unapplied. */
   notApplied?: string[];
-}): Promise<SearchResponse> {
+}
+
+/** The clauses a query was given, as the portal takes them. */
+function clausesOf({ select, where, order, group, having, q }: SearchParams): Record<string, unknown> {
+  const given = Object.entries({ $select: select, $where: where, $order: order, $group: group, $having: having, $q: q });
+  return Object.fromEntries(given.filter(([, clause]) => clause));
+}
+
+/** The clauses that decide whether a query returns the rows that match, or fewer made from them. */
+function asStatement({ select, where, group, having }: SearchParams): string {
+  return [`SELECT ${select ?? '*'}`, where && `WHERE ${where}`, group && `GROUP BY ${group}`, having && `HAVING ${having}`]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * A query that groups its rows, or takes the distinct ones (#119). `getRowCount` counts the rows
+ * that match, not the rows this returns, so no total is stated. One row more than the reply
+ * returns is asked for instead, which says whether more remain at no extra request.
+ */
+async function searchGroups(
+  params: SearchParams,
+  cap: number,
+  asSelected: (rows: Record<string, unknown>[]) => Record<string, unknown>[]
+): Promise<SearchResponse> {
+  const { datasetId, domain, limit, offset = 0, where, q } = params;
+  const most = typeof limit === 'number' ? Math.min(limit, cap) : cap;
+
+  const apiParams = { $limit: most + 1, $offset: offset, ...clausesOf(params) };
+
+  const answered = await fetchFromSocrataApi<Record<string, unknown>[]>(
+    `/resource/${datasetId}.json`,
+    apiParams,
+    `https://${domain}`
+  );
+  const hasMore = answered.length > most;
+  const data = hasMore ? answered.slice(0, most) : answered;
+
+  const result: SearchResponse = {
+    data: asSelected(data),
+    is_sample: hasMore,
+    returned_rows: data.length,
+    has_more: hasMore
+  };
+  if (hasMore) {
+    result.next_offset = offset + data.length;
+    if (limit === 'all') {
+      result.limit_note = `"all" returns at most ${formatCount(cap)} rows per call, and more remain. Continue from next_offset.`;
+    } else if (limit !== undefined && limit > cap) {
+      result.limit_note = `Results limited to ${formatCount(cap)} rows per call (requested ${formatCount(limit)}). Continue from next_offset.`;
+    }
+  }
+  // Only a phrase that may have matched nothing needs the count of matching rows (`noMatchNote`).
+  if (q && data.length <= 1) {
+    Object.assign(result, noMatchNote(params, await getRowCount({ datasetId, domain, where, q }), data.length));
+  }
+  return result;
+}
+
+// Enhanced search handler with pagination and metadata
+export async function handleSearch(params: SearchParams): Promise<SearchResponse> {
   const {
     datasetId,
     domain,
@@ -163,9 +210,6 @@ export async function handleSearch(params: {
     offset = 0,
     select,
     where,
-    order,
-    group,
-    having,
     q,
     notApplied = []
   } = params;
@@ -189,13 +233,15 @@ export async function handleSearch(params: {
     );
     const cut = clamped && answered.length > MAX_RAW_ROWS;
     const data = cut ? answered.slice(0, MAX_RAW_ROWS) : answered;
+    // A statement sent as written may still stop at the portal's own limit.
+    const hasMore = clamped ? cut : data.length === MAX_ROWS;
 
     const result: SearchResponse = {
       data: onlySelectedColumns(data, soqlQuery),
       is_sample: false,
       returned_rows: data.length,
-      total_rows: data.length, // Can't determine total with custom query
-      has_more: data.length === MAX_ROWS, // Might have more if we hit the limit
+      ...(hasMore ? {} : { total_rows: data.length }), // Not known when more remain: no count is sent
+      has_more: hasMore,
       ...notAppliedNote(notApplied)
     };
 
@@ -210,6 +256,10 @@ export async function handleSearch(params: {
 
   const asSelected = (rows: Record<string, unknown>[]) => (select ? onlySelectedColumns(rows, `SELECT ${select}`) : rows);
 
+  if (returnsFewerThanMatch(asStatement(params))) {
+    return searchGroups(params, MAX_RAW_ROWS, asSelected);
+  }
+
   // Get total row count first
   const totalRows = await getRowCount({ datasetId, domain, where, q });
   
@@ -217,8 +267,6 @@ export async function handleSearch(params: {
   const requestAll = limit === 'all';
   // A limit above the cap is reduced to it, and the result says so when the cap left rows out.
   const userLimit = typeof limit === 'number' ? Math.min(limit, MAX_RAW_ROWS) : undefined;
-  // `totalRows` counts rows before any grouping, so a query that groups many rows into a few is
-  // told by the rows it returned (#116).
   const reduced = (returnedRows: number) =>
     typeof limit === 'number' && limit > MAX_RAW_ROWS && totalRows - offset > MAX_RAW_ROWS && returnedRows >= MAX_RAW_ROWS
       ? {
@@ -228,17 +276,11 @@ export async function handleSearch(params: {
 
   // Case 1: Small dataset, or a specific limit, within the cap
   if (totalRows <= MAX_ROWS && !requestAll && (userLimit ?? totalRows) <= MAX_RAW_ROWS) {
-    const apiParams: Record<string, unknown> = {
+    const apiParams = {
       $limit: userLimit ?? totalRows,
-      $offset: offset
+      $offset: offset,
+      ...clausesOf(params)
     };
-    
-    if (select) apiParams.$select = select;
-    if (where) apiParams.$where = where;
-    if (order) apiParams.$order = order;
-    if (group) apiParams.$group = group;
-    if (having) apiParams.$having = having;
-    if (q) apiParams.$q = q;
     
     const baseUrl = `https://${domain}`;
     const data = await fetchFromSocrataApi<Record<string, unknown>[]>(
@@ -265,17 +307,11 @@ export async function handleSearch(params: {
 
     while (allData.length < maxToFetch) {
       const batchSize = Math.min(MAX_ROWS, maxToFetch - allData.length);
-      const apiParams: Record<string, unknown> = {
+      const apiParams = {
         $limit: batchSize,
-        $offset: currentOffset
+        $offset: currentOffset,
+        ...clausesOf(params)
       };
-      
-      if (select) apiParams.$select = select;
-      if (where) apiParams.$where = where;
-      if (order) apiParams.$order = order;
-      if (group) apiParams.$group = group;
-      if (having) apiParams.$having = having;
-      if (q) apiParams.$q = q;
       
       const baseUrl = `https://${domain}`;
       const batch = await fetchFromSocrataApi<Record<string, unknown>[]>(
@@ -310,17 +346,11 @@ export async function handleSearch(params: {
   
   // Case 3: Large dataset, or no limit on more rows than the cap - return preview
   const previewLimit = userLimit ?? DEFAULT_PREVIEW_ROWS;
-  const apiParams: Record<string, unknown> = {
+  const apiParams = {
     $limit: Math.min(previewLimit, MAX_ROWS),
-    $offset: offset
+    $offset: offset,
+    ...clausesOf(params)
   };
-  
-  if (select) apiParams.$select = select;
-  if (where) apiParams.$where = where;
-  if (order) apiParams.$order = order;
-  if (group) apiParams.$group = group;
-  if (having) apiParams.$having = having;
-  if (q) apiParams.$q = q;
   
   const baseUrl = `https://${domain}`;
   const data = await fetchFromSocrataApi<Record<string, unknown>[]>(

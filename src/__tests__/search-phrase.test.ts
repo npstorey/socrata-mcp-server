@@ -52,8 +52,8 @@ describe('the phrase is in the count request and the rows request', () => {
     await ask({
       select: 'boro, count(*) AS n', where: "boro != '0'", group: 'boro', having: 'count(*) > 100', order: 'n DESC', q: 'pizza', limit: 6
     });
-    expect(statements()[1]).toBe(
-      "SELECT boro, count(*) AS n WHERE boro != '0' GROUP BY boro HAVING count(*) > 100 ORDER BY n DESC SEARCH 'pizza' LIMIT 6 OFFSET 0"
+    expect(statements()[0]).toBe(
+      "SELECT boro, count(*) AS n WHERE boro != '0' GROUP BY boro HAVING count(*) > 100 ORDER BY n DESC SEARCH 'pizza' LIMIT 7 OFFSET 0"
     );
   });
 
