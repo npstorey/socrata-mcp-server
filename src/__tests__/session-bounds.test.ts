@@ -123,6 +123,24 @@ describe('SessionStore', () => {
     expect('refusal' in refused && refused.refusal.retryAfterSeconds).toBeGreaterThan(0);
   });
 
+  it('orders sessions used in the same millisecond by use, not by when they were opened (#127)', () => {
+    const overall = setup({ overall: 2 });
+    overall.open('a', 'a');
+    overall.open('b', 'b');
+    overall.store.get('a', overall.settings);
+    overall.open('c', 'c');
+    expect(overall.closed).toEqual(['b']);
+
+    // The same at a caller's own limit, with the last use the end of a request.
+    const own = setup({ perCaller: 2 });
+    own.open('a', 'x');
+    const end = own.store.begin('a');
+    own.open('b', 'x');
+    end();
+    own.open('c', 'x');
+    expect(own.closed).toEqual(['b']);
+  });
+
   it('forgets a reservation that never became a session, without closing it twice', async () => {
     const t = setup();
     const reserved = t.store.reserve('a', false, 'p1', async () => void t.closed.push('p1'), t.settings);
