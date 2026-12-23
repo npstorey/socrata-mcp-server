@@ -7,9 +7,9 @@
  * measured at axios 1.9.0, a plain absolute-form request is what axios sends on its own, and this
  * proxy refuses it with 405 exactly as the real one would.
  *
- * Every request goes through the default axios instance, which is what all three call sites in
- * src use (`axios(config)` in src/utils/api.ts, `axios.get` in src/tools/socrata-tools.ts and
- * src/mcp/tools/socrata.ts), so what is measured here is what those calls do.
+ * Every request goes through the default axios instance, which is what both call sites in src use
+ * (`axios(config)` in src/utils/api.ts, `axios.get` in src/tools/socrata-tools.ts), so what is
+ * measured here is what those calls do.
  *
  * The `https://` case is measured up to the TLS handshake: the tunnel's far end reads the
  * ClientHello, records its server name and closes, because a loopback origin cannot present a
