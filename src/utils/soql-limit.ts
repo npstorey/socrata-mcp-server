@@ -29,9 +29,12 @@ interface ReadStatement {
   end: number;
 }
 
-function read(statement: string): ReadStatement {
-  // The same length throughout: a comment as spaces, and quoted text and parentheses as `#`.
-  const bare = statement.replace(NOT_CODE, (text) => (/^(?:--|\/\*)/.test(text) ? ' ' : '#').repeat(text.length));
+/**
+ * `text` at the same length, with each comment as spaces and quoted text as `#` (`bare`), and with
+ * what stands in parentheses as `#` too (`shown`).
+ */
+function hide(text: string): { bare: string; shown: string } {
+  const bare = text.replace(NOT_CODE, (hidden) => (/^(?:--|\/\*)/.test(hidden) ? ' ' : '#').repeat(hidden.length));
   let shown = '';
   let depth = 0;
   for (const at of bare.split('')) {
@@ -39,6 +42,11 @@ function read(statement: string): ReadStatement {
     shown += depth === 0 ? at : '#';
     if (at === '(') depth += 1;
   }
+  return { bare, shown };
+}
+
+function read(statement: string): ReadStatement {
+  const { bare, shown } = hide(statement);
 
   let end = bare.length;
   while (end > 0 && /[\s;]/.test(bare[end - 1])) end -= 1;
@@ -65,6 +73,16 @@ function read(statement: string): ReadStatement {
 export function ownPage(statement: string): { rows?: number; ofLastPart?: number; offset?: number } {
   const { isUnion, limit, offset } = read(statement);
   return isUnion ? { ofLastPart: limit?.rows, offset } : { rows: limit?.rows, offset };
+}
+
+/**
+ * The page keyword `clause` holds where it takes none (#126): LIMIT or OFFSET with a number after it,
+ * outside quotes, comments and parentheses. A column of either name has no number after it.
+ */
+export function pageWordIn(clause: string): 'LIMIT' | 'OFFSET' | undefined {
+  const { shown } = hide(clause);
+  if (LIMIT.test(shown)) return 'LIMIT';
+  return OFFSET.test(shown) ? 'OFFSET' : undefined;
 }
 
 /** `statement` with `limit` (`LIMIT 5`, `LIMIT 5 OFFSET 2`) after its last clause. */

@@ -67,6 +67,7 @@ const fakePortal: AxiosAdapter = async (config) => {
       });
       throw new AxiosError('Request failed with status code 400', AxiosError.ERR_BAD_REQUEST, config, {}, refusal);
     }
+    if (query.startsWith('SELECT count(*)')) return answer(config, 200, [{ count: '2' }]);
     return answer(config, 200, [{ ':id': 'row-1', name: 'first' }, { ':id': 'row-2', name: 'second' }]);
   }
   if (url.pathname.startsWith('/api/catalog/v1')) {

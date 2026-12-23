@@ -258,6 +258,7 @@ describe('Socrata Tools', () => {
       // Test each type of operation
       await handleSocrataTool({ type: 'catalog', query: 'budget' });
       await handleSocrataTool({ type: 'metadata', query: 'abcd-1234' });
+      mockedFetchFromSocrataApi.mockResolvedValueOnce([{ count: '3' }]);
       await handleSocrataTool({ type: 'query', dataset_id: 'abcd-1234', limit: 20 });
 
       // Verify that each call counts (query type makes 2 calls - count + data)

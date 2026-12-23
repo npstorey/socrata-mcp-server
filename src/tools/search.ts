@@ -1,6 +1,7 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
 import { onlySelectedColumns } from '../utils/selected-columns.js';
-import { limitTo, ownPage } from '../utils/soql-limit.js';
+import { ErrorCode, McpError } from '../utils/mcp-errors.js';
+import { limitTo, ownPage, pageWordIn } from '../utils/soql-limit.js';
 import { groupsItsRows, returnsFewerThanMatch } from '../utils/soql-shape.js';
 
 // Constants for Socrata API limits
@@ -65,7 +66,10 @@ function notAppliedNote(names: string[]): { search_note?: string } {
   };
 }
 
-// Helper function to get total row count for a dataset
+/**
+ * How many rows match. `count(*)` always answers one row, so an answer that holds no count is not a
+ * count of 0: something in the request removed it, and the call ends here (#126).
+ */
 export async function getRowCount(params: {
   datasetId: string;
   domain: string;
@@ -83,13 +87,20 @@ export async function getRowCount(params: {
   if (q) apiParams.$q = q;
   
   const baseUrl = `https://${domain}`;
-  const response = await fetchFromSocrataApi<Array<{ count: string }>>(
+  const response = await fetchFromSocrataApi<Array<{ count?: unknown }>>(
     `/resource/${datasetId}.json`,
     apiParams,
     baseUrl
   );
   
-  return parseInt(response[0]?.count || '0', 10);
+  const count = String(response[0]?.count ?? '');
+  if (!/^\d+$/.test(count)) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      "The total could not be read: the portal's answer to the count of matching rows holds no count, so no rows are returned. If where holds more than conditions, send only conditions there and page with the limit and offset parameters, or send a full statement in query."
+    );
+  }
+  return parseInt(count, 10);
 }
 
 interface SearchParams {
@@ -112,6 +123,23 @@ interface SearchParams {
 function clausesOf({ select, where, order, group, having, q }: SearchParams): Record<string, unknown> {
   const given = Object.entries({ $select: select, $where: where, $order: order, $group: group, $having: having, $q: q });
   return Object.fromEntries(given.filter(([, clause]) => clause));
+}
+
+/**
+ * Refuse a clause that holds a LIMIT or OFFSET of its own (#126). The server writes the page after the
+ * clauses, and counts with `where` alone, so page text in one is refused by the portal, or makes the
+ * total one of other rows than the reply holds.
+ */
+function refusePageText({ select, where, group, having, order }: SearchParams): void {
+  for (const [name, clause] of Object.entries({ select, where, group, having, order })) {
+    const word = pageWordIn(clause ?? '');
+    if (word) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `${name} holds ${word === 'LIMIT' ? 'a LIMIT' : 'an OFFSET'}, which it does not take, so nothing was sent to the portal. Use the limit and offset parameters, or send a full statement in query.`
+      );
+    }
+  }
 }
 
 /** The clauses that decide whether a query returns the rows that match, or fewer made from them. */
@@ -223,6 +251,8 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
 
     return result;
   }
+
+  refusePageText(params);
 
   const asSelected = (rows: Record<string, unknown>[]) => (select ? onlySelectedColumns(rows, `SELECT ${select}`) : rows);
 
