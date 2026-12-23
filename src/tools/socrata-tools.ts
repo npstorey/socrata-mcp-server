@@ -538,19 +538,28 @@ function notADatasetId(field: string): McpError {
   );
 }
 
-/** The dataset id in `dataset_id`, as it was sent. Undefined without one; any other text there is refused. */
+/** The dataset id that `text` is, without the spaces around it (#124). Undefined when it is not one. */
+function datasetIdIn(text: string): string | undefined {
+  const id = text.trim();
+  return STRICT_DATASET_ID_REGEX.test(id) ? id : undefined;
+}
+
+/** The dataset id in `dataset_id`. Undefined without one; any other text there is refused. */
 function givenDatasetId({ dataset_id: given }: Partial<SocrataToolParams>): string | undefined {
-  if (given && !STRICT_DATASET_ID_REGEX.test(given.trim())) throw notADatasetId('dataset_id');
-  return given;
+  if (!given) return undefined;
+  const id = datasetIdIn(given);
+  if (!id) throw notADatasetId('dataset_id');
+  return id;
 }
 
 /** The dataset a `metadata` or `metrics` call names: in `dataset_id`, or without one in `query`. */
 function datasetNamed(params: Partial<SocrataToolParams>): string {
   const given = givenDatasetId(params);
   if (given) return given;
-  if (!params.query) throw new Error(`dataset_id is required for type=${params.type}`);
-  if (!STRICT_DATASET_ID_REGEX.test(params.query.trim())) throw notADatasetId('With no dataset_id, query names the dataset, and it');
-  return params.query;
+  if (!params.query) throw new McpError(ErrorCode.InvalidParams, `dataset_id is required for type=${params.type}`);
+  const id = datasetIdIn(params.query);
+  if (!id) throw notADatasetId('With no dataset_id, query names the dataset, and it');
+  return id;
 }
 
 // Main handler function that dispatches to specific handlers based on type
@@ -618,10 +627,7 @@ export async function handleSocrataTool(
       const isStatement = queryField !== undefined && isSoqlStatement(queryField);
 
       // A `query` beside no dataset_id names the dataset when it is a dataset id, and only then (#119).
-      let effectiveDatasetId = givenDatasetId(params);
-      if (!effectiveDatasetId && queryField && STRICT_DATASET_ID_REGEX.test(queryField.trim())) {
-        effectiveDatasetId = queryField.trim();
-      }
+      const effectiveDatasetId = givenDatasetId(params) ?? (queryField ? datasetIdIn(queryField) : undefined);
       if (!effectiveDatasetId) {
         throw new McpError(
           ErrorCode.InvalidParams,
@@ -646,7 +652,7 @@ export async function handleSocrataTool(
         passAsHaving = undefined;
         passAsQ = undefined;
         console.log('[handleSocrataTool] Received full SoQL query in "query" field; ignoring q/select/where/group/having/order/limit/offset parameters.');
-      } else if (queryField && queryField.trim().toLowerCase() !== effectiveDatasetId.trim().toLowerCase()) {
+      } else if (queryField && queryField.trim().toLowerCase() !== effectiveDatasetId.toLowerCase()) {
         // A `query` that is the dataset id names the dataset; any other is a search phrase. Beside
         // `q`, both are sent: a row matches when it holds every word.
         passAsQ = [...new Set([queryField.trim(), zodQ?.trim()])].filter(Boolean).join(' ');

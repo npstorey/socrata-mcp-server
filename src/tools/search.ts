@@ -1,6 +1,6 @@
 import { fetchFromSocrataApi } from '../utils/api.js';
 import { onlySelectedColumns } from '../utils/selected-columns.js';
-import { limitTo, ownLimit } from '../utils/soql-limit.js';
+import { limitTo, ownPage } from '../utils/soql-limit.js';
 import { groupsItsRows, returnsFewerThanMatch } from '../utils/soql-shape.js';
 
 // Constants for Socrata API limits
@@ -183,7 +183,7 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
   // A full SoQL statement returns the rows its LIMIT asks for, up to the cap. It is sent asking for
   // one row more, which says whether more remain (#116, #121) with no count sent.
   if (soqlQuery && soqlQuery.trim().length > 0) {
-    const { rows: own, ofLastPart } = ownLimit(soqlQuery);
+    const { rows: own, ofLastPart, offset: skipped } = ownPage(soqlQuery);
     const most = Math.min(own ?? MAX_RAW_ROWS, MAX_RAW_ROWS);
 
     const apiParams: Record<string, unknown> = {
@@ -200,7 +200,10 @@ export async function handleSearch(params: SearchParams): Promise<SearchResponse
     const data = hasMore ? answered.slice(0, most) : answered;
     // A LIMIT on the last part of a union may have left rows out, and one row more would be a row of
     // that part, not of the whole: neither field is stated then.
-    const whole = ofLastPart !== undefined ? {} : { total_rows: data.length, has_more: false };
+    // The total of a last page is the rows its OFFSET skips and its own (#124). An empty page after an
+    // OFFSET may stand past the end, so it says nothing of the total; nor does an OFFSET that is not certain.
+    const counted = skipped !== undefined && (skipped === 0 || data.length > 0);
+    const whole = ofLastPart !== undefined ? {} : { ...(counted ? { total_rows: skipped + data.length } : {}), has_more: false };
 
     const result: SearchResponse = {
       data: onlySelectedColumns(data, soqlQuery),

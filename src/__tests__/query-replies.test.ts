@@ -71,15 +71,18 @@ describe('limit_note: only on a reply the cap cut', () => {
     expect(reply.limit_note).toContain(`Results limited to ${CAP} rows (safety default)`);
   });
 
-  for (const [label, query, sent, says] of [
-    ['with no LIMIT', 'SELECT boro', `SELECT boro LIMIT ${CAP + 1}`, 'safety default'],
-    ['with a LIMIT past the cap', 'SELECT boro LIMIT 50 OFFSET 2', `SELECT boro LIMIT ${CAP + 1} OFFSET 2`, 'requested 50']
-  ]) {
+  // The total counts the rows an OFFSET skips; an empty page after one states none (#124).
+  for (const [label, query, sent, says, totals] of [
+    ['with no LIMIT', 'SELECT boro', `SELECT boro LIMIT ${CAP + 1}`, 'safety default', [0, CAP - 1, CAP]],
+    ['with a LIMIT past the cap', 'SELECT boro LIMIT 50 OFFSET 2', `SELECT boro LIMIT ${CAP + 1} OFFSET 2`, 'requested 50', [undefined, CAP + 1, CAP + 2]]
+  ] as const) {
     it(`a statement ${label}: no note up to the cap, a note past it`, async () => {
-      for (held of [0, CAP - 1, CAP]) {
+      for (const [i, rows] of [0, CAP - 1, CAP].entries()) {
+        held = rows;
         const whole = await ask({ query });
         expect(statements()).toEqual([sent]);
-        expect(whole).toMatchObject({ returned_rows: held, total_rows: held });
+        expect(whole.returned_rows).toBe(held);
+        expect(whole.total_rows, `${held} rows`).toBe(totals[i]);
         expect(whole, `${held} rows`).not.toHaveProperty('limit_note');
       }
       held = CAP + 1;

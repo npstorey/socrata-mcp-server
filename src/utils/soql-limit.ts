@@ -1,6 +1,6 @@
 /**
- * The LIMIT of a SoQL statement, read and written in place (#121): every other character of the
- * statement stays as the caller wrote it.
+ * The LIMIT of a SoQL statement, read and written in place (#121), and its OFFSET, read only (#124):
+ * every other character of the statement stays as the caller wrote it.
  *
  * READ 2026-12-22 from a public portal: `--` runs to a line feed, a block comment does not nest, and
  * LIMIT may stand after OFFSET. In a UNION, INTERSECT or MINUS a LIMIT belongs to the part it stands
@@ -11,12 +11,20 @@ import { NOT_CODE, SET_OPERATOR } from './soql-shape.js';
 
 const SET_OPERATORS = new RegExp(SET_OPERATOR, 'gi');
 const LIMIT = /(?<![A-Za-z_])(LIMIT\s+)(\d+)(?![\w.])/i;
+const OFFSET = /(?<![A-Za-z_])OFFSET\s+(\d+)(?![\w.])/i;
+const OFFSET_WORD = /(?<![A-Za-z_])OFFSET(?![A-Za-z_])/gi;
 
 interface ReadStatement {
   /** Whether the last stage joins parts with UNION, INTERSECT or MINUS. */
   isUnion: boolean;
   /** The LIMIT of the last stage, or of its last part: the number, and where it stands. */
   limit?: { rows: number; start: number; end: number };
+  /**
+   * The rows the whole statement skips, 0 when OFFSET stands nowhere in it. Left out when that is not
+   * certain: OFFSET stands in a union, beside a `|>`, in parentheses, in quoted text, in a comment, or
+   * as a name (#124).
+   */
+  offset?: number;
   /** Where the statement's code ends: before a closing comment, line break or semicolon. */
   end: number;
 }
@@ -40,17 +48,23 @@ function read(statement: string): ReadStatement {
   const part = stage + (lastOperator?.index ?? 0);
   const found = LIMIT.exec(shown.slice(part));
   const start = found ? part + found.index + found[1].length : 0;
+  const offsets = [...statement.matchAll(OFFSET_WORD)].length;
+  const ownOffset = offsets === 1 && part === 0 && !lastOperator ? OFFSET.exec(shown)?.[1] : undefined;
   return {
     isUnion: lastOperator !== undefined,
     limit: found ? { rows: parseInt(found[2], 10), start, end: start + found[2].length } : undefined,
+    offset: offsets === 0 ? 0 : ownOffset === undefined ? undefined : parseInt(ownOffset, 10),
     end
   };
 }
 
-/** The LIMIT `statement` ends with. In a union it belongs to the last part, and says nothing of the whole. */
-export function ownLimit(statement: string): { rows?: number; ofLastPart?: number } {
-  const { isUnion, limit } = read(statement);
-  return isUnion ? { ofLastPart: limit?.rows } : { rows: limit?.rows };
+/**
+ * The page `statement` asks for: the LIMIT it ends with, and the OFFSET of the whole where that is
+ * certain. In a union the LIMIT belongs to the last part, and says nothing of the whole.
+ */
+export function ownPage(statement: string): { rows?: number; ofLastPart?: number; offset?: number } {
+  const { isUnion, limit, offset } = read(statement);
+  return isUnion ? { ofLastPart: limit?.rows, offset } : { rows: limit?.rows, offset };
 }
 
 /** `statement` with `limit` (`LIMIT 5`, `LIMIT 5 OFFSET 2`) after its last clause. */
