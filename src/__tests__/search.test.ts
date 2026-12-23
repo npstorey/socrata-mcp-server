@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { handleSearch, getRowCount, MAX_ROWS, DEFAULT_PREVIEW_ROWS, maxRawRows } from '../tools/search.js';
+import { handleSearch, getRowCount, DEFAULT_PREVIEW_ROWS, maxRawRows } from '../tools/search.js';
 import * as api from '../utils/api.js';
 
 // Mock the API module
@@ -293,7 +293,7 @@ describe('Search Tool', () => {
       expect(mockFetch).toHaveBeenCalledWith(
         '/resource/soql-dataset.json',
         {
-          $query: 'SELECT * WHERE category = "test" LIMIT 42'
+          $query: 'SELECT * WHERE category = "test" LIMIT 43'
         },
         'https://data.test.gov'
       );
@@ -428,9 +428,9 @@ describe('Search Tool', () => {
       });
     });
 
-    test('detects when SoQL query hits MAX_ROWS limit', async () => {
+    test('detects when a SoQL statement passes the cap', async () => {
       const mockFetch = vi.mocked(api.fetchFromSocrataApi);
-      const mockData = Array(MAX_ROWS).fill({}).map((_, i) => ({ id: i }));
+      const mockData = Array(10_001).fill({}).map((_, i) => ({ id: i }));
       
       mockFetch.mockResolvedValueOnce(mockData);
 
@@ -441,10 +441,11 @@ describe('Search Tool', () => {
       });
 
       expect(result).toEqual({
-        data: mockData,
+        data: mockData.slice(0, 10_000),
         is_sample: false,
-        returned_rows: MAX_ROWS,
-        has_more: true // Indicates there might be more data, so no total is stated (#119)
+        returned_rows: 10_000,
+        has_more: true, // so no total is stated (#119)
+        limit_note: 'Results limited to 10,000 rows (safety default). To read the rest, page with ORDER BY, LIMIT and OFFSET in the statement.'
       });
     });
 

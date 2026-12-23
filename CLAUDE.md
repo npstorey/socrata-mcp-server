@@ -43,19 +43,20 @@ The three CI gates (`.github/workflows/ci.yml`), with what a pass looks like:
 - `npm run clean && npm run build:tsc` — `tsc --outDir dist`, silent on success. CI runs
   those two pieces rather than `npm run build`, whose `prebuild-check` step dumps ~1,100
   lines of SDK diagnostics and produces no artifacts.
-- `npm test` — `Test Files 43 passed | 2 skipped (45)`, `Tests 591 passed | 9 skipped (600)`.
+- `npm test` — `Test Files 45 passed | 2 skipped (47)`, `Tests 711 passed | 9 skipped (720)`.
   The 9: 6 live-API integration tests behind `RUN_INTEGRATION=1` (`npm run
   test:integration`), and 3 hardcoded `.skip`s in the transport-sequence tests.
-  <!-- 2026-12-22 with what a reply says of its completeness (#119) and the document cache's key (#68): two files (reply-completeness, document-cache-portal), 43 -> 45 files and 541 -> 600 tests. Before it, 2026-12-22 with the query replies (#116): one file (query-replies), 42 -> 43 files and 462 -> 541 tests; #117 rewrote two cases and added none. Before it, 2026-12-21 with the selected columns (#112), the search phrase (#88) and paging (#114): three files (selected-columns, search-phrase, second-page), 39 -> 42 files and 393 -> 462 tests. Before it, 2026-12-19 with the hosted limits (#110): three files (caller-limits, session-bounds, hosted-limits), 36 -> 39 files and 347 -> 393 tests. Before it, 2026-11-12 with the pinned-identity test (one file, ten cases): measured in a sandbox that refuses a listen, where 8 port-binding files fail on base and head alike; totals 35 -> 36 files and 337 -> 347 tests, and the ten new cases pass. Before it 33/2/35 and 328/9/337, measured 2026-11-09 with the two port cases for #102; before that 33/2/35 and 326/9/335 at main 1b00de8 (#97), with the request-log shape tests (#81) and the portal pacing tests (#95); before that 30/2/32 and 291/9/300 on 2026-10-12 at release 0.9.2, with settings read after dotenv; before that 29/2/31 and 287/9/296 with the per-call time limit (#79), and 27/2/29 and 270/9/279 on 2026-10-11 with the data-path fixes (#75, #76, #77) -->
+  <!-- 2026-12-22 with the row limit, a LIMIT's own reply and the dataset-id refusals (#121): two files (row-limit, dataset-id-refusals), 45 -> 47 files and 600 -> 720 tests. Before it, 2026-12-22 with what a reply says of its completeness (#119) and the document cache's key (#68): two files (reply-completeness, document-cache-portal), 43 -> 45 files and 541 -> 600 tests. Before it, 2026-12-22 with the query replies (#116): one file (query-replies), 42 -> 43 files and 462 -> 541 tests; #117 rewrote two cases and added none. Before it, 2026-12-21 with the selected columns (#112), the search phrase (#88) and paging (#114): three files (selected-columns, search-phrase, second-page), 39 -> 42 files and 393 -> 462 tests. Before it, 2026-12-19 with the hosted limits (#110): three files (caller-limits, session-bounds, hosted-limits), 36 -> 39 files and 347 -> 393 tests. Before it, 2026-11-12 with the pinned-identity test (one file, ten cases): measured in a sandbox that refuses a listen, where 8 port-binding files fail on base and head alike; totals 35 -> 36 files and 337 -> 347 tests, and the ten new cases pass. Before it 33/2/35 and 328/9/337, measured 2026-11-09 with the two port cases for #102; before that 33/2/35 and 326/9/335 at main 1b00de8 (#97), with the request-log shape tests (#81) and the portal pacing tests (#95); before that 30/2/32 and 291/9/300 on 2026-10-12 at release 0.9.2, with settings read after dotenv; before that 29/2/31 and 287/9/296 with the per-call time limit (#79), and 27/2/29 and 270/9/279 on 2026-10-11 with the data-path fixes (#75, #76, #77) -->
 - The `container-image` job (same workflow) builds the `Dockerfile`, runs the image read-only as
   a non-root user, checks `/healthz`, scans the image for `.env`/`.git`/a planted decoy value, and
   makes a live portal call through a CONNECT-only proxy from a network with no other way out
   (`scripts/connect-only-proxy.mjs`, `scripts/mcp-portal-call.mjs`). Docker locally:
   `docker build -t socrata-mcp-server . && docker run --rm -p 8000:8000 socrata-mcp-server`.
-- `npm run lint` — a pass here is **`✖ 116 problems (0 errors, 116 warnings)`** with
+- `npm run lint` — a pass here is **`✖ 114 problems (0 errors, 114 warnings)`** with
   exit 0. The warnings are pre-existing; don't clear them as a side effect of another
   change.
   <!-- measured 2026-08-22: a green lint here is not silent, and reading the ✖ line as failure invites an out-of-scope sweep -->
+  <!-- 116 -> 114 on 2026-12-22: two declarations inside a `case` went with the dataset-id refusals (#121) -->
   <!-- 117 -> 116 on 2026-10-11: retiring ROW_FETCH_CAP (#77) removed search.test.ts's unused import of it -->
 
 `npm run dev` runs the built `dist/` with dotenv loaded, so build first.
@@ -107,8 +108,8 @@ The three CI gates (`.github/workflows/ci.yml`), with what a pass looks like:
   header-less clients) over the SDK's Streamable HTTP transport.
 - `src/skills/` — **generated; do not hand-edit.** The sync rule is in
   [`.claude/rules/skills.md`](.claude/rules/skills.md).
-- `src/tools/`, `src/utils/`, `src/schema/` — tool schemas and handlers; Socrata API
-  client, cache and portal metadata; shared request schemas.
+- `src/tools/`, `src/utils/` — tool schemas and handlers; Socrata API client, cache and portal
+  metadata.
 - `Dockerfile`, `.dockerignore` — the HTTP transport as a container image (multi-stage,
   non-root, `ARG NODE_IMAGE` for the base, `ARG NPM_CONFIG_REGISTRY` for the npm registry, no
   `syntax` line; `src/__tests__/build-behind-mirror.test.ts` keeps a build behind a registry

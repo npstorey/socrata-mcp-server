@@ -62,6 +62,43 @@ describe('a SoQL statement the cap cut', () => {
   });
 });
 
+describe('a SoQL statement with a LIMIT of its own', () => {
+  it.each([
+    ['SELECT boro LIMIT 3', 'SELECT boro LIMIT 4'],
+    ['SELECT boro ORDER BY boro LIMIT 3 OFFSET 2', 'SELECT boro ORDER BY boro LIMIT 4 OFFSET 2'],
+    ['SELECT boro limit  3 -- three', 'SELECT boro limit  4 -- three'],
+    ['SELECT DISTINCT boro LIMIT 3', 'SELECT DISTINCT boro LIMIT 4'],
+    ['SELECT boro, count(*) GROUP BY boro ORDER BY count(*) DESC LIMIT 3', 'SELECT boro, count(*) GROUP BY boro ORDER BY count(*) DESC LIMIT 4'],
+    ['SELECT boro LIMIT 50 |> SELECT boro LIMIT 3', 'SELECT boro LIMIT 50 |> SELECT boro LIMIT 4']
+  ])('%s: filled, it says whether more remain and states no total', async (query, asked) => {
+    const filled = await ask({ query });
+    expect(statements()).toEqual([asked]);
+    expect(filled).toMatchObject({ returned_rows: 3, has_more: true, is_sample: false });
+    expect(filled.data).toHaveLength(3);
+    for (const field of ['total_rows', 'next_offset', 'limit_note']) expect(filled).not.toHaveProperty(field);
+  });
+
+  it('the rows it returns are all there are: has_more is false and they are the total', async () => {
+    for (held of [3, 2, 0]) {
+      const reply = await ask({ query: 'SELECT boro LIMIT 3' });
+      expect(reply).toMatchObject({ returned_rows: held, has_more: false, total_rows: held });
+    }
+  });
+
+  it('a LIMIT equal to the cap carries no limit_note: the reply holds what was asked for', async () => {
+    const reply = await ask({ query: `SELECT boro LIMIT ${CAP}` });
+    expect(statements()).toEqual([`SELECT boro LIMIT ${CAP + 1}`]);
+    expect(reply).toMatchObject({ returned_rows: CAP, has_more: true });
+    expect(reply).not.toHaveProperty('limit_note');
+  });
+
+  it('LIMIT 0 returns no rows, and says whether there are any', async () => {
+    expect(await ask({ query: 'SELECT boro LIMIT 0' })).toMatchObject({ data: [], returned_rows: 0, has_more: true });
+    held = 0;
+    expect(await ask({ query: 'SELECT boro LIMIT 0' })).toMatchObject({ returned_rows: 0, has_more: false, total_rows: 0 });
+  });
+});
+
 describe('a query that groups its rows', () => {
   // 60,000 rows match, past the size at which an ungrouped reply is a preview.
   const GROUPED = [
@@ -171,9 +208,20 @@ describe('a statement that returns raw rows is held to the cap', () => {
     'SELECT count(*) OVER () AS n, sum(score) AS s',
     'SELECT round(sum(score), 0)',
     "SELECT count(id) FILTER (WHERE boro = 'Queens')"
-  ])('an aggregate is sent as written: %s', async (query) => {
-    await ask({ query });
-    expect(statements()).toEqual([query]);
+  ])('and so is one that groups them: %s', async (query) => {
+    held = CAP;
+    const whole = await ask({ query });
+    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
+    expect(whole).toMatchObject({ returned_rows: CAP, has_more: false, total_rows: CAP });
+    expect(whole).not.toHaveProperty('limit_note');
+
+    held = CAP + 1;
+    const cut = await ask({ query });
+    expect(cut).toMatchObject({ returned_rows: CAP, has_more: true });
+    expect(cut).not.toHaveProperty('total_rows');
+    expect(cut.limit_note).toContain(`Results limited to ${CAP} rows (safety default)`);
+    expect(cut.limit_note, 'it groups its rows already').not.toContain('Use aggregation');
+    expect(misclassifyingWordsIn(cut.limit_note ?? ''), cut.limit_note).toEqual([]);
   });
 
   it('a long text is read in well under a second', () => {

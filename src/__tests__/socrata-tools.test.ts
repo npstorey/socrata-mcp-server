@@ -257,8 +257,8 @@ describe('Socrata Tools', () => {
     it('should route to the correct handler based on type', async () => {
       // Test each type of operation
       await handleSocrataTool({ type: 'catalog', query: 'budget' });
-      await handleSocrataTool({ type: 'metadata', query: 'abc-123' });
-      await handleSocrataTool({ type: 'query', dataset_id: 'abc-123', limit: 20 });
+      await handleSocrataTool({ type: 'metadata', query: 'abcd-1234' });
+      await handleSocrataTool({ type: 'query', dataset_id: 'abcd-1234', limit: 20 });
 
       // Verify that each call counts (query type makes 2 calls - count + data)
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledTimes(4);
@@ -267,14 +267,14 @@ describe('Socrata Tools', () => {
     it('should map query to $query for query operations', async () => {
       await handleSocrataTool({
         type: 'query',
-        dataset_id: 'abc-123',
+        dataset_id: 'abcd-1234',
         query: 'SELECT * WHERE amount > 1000'
       });
 
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledTimes(1);
       // Raw query gets safety LIMIT appended by clampRawQueryLimit: the cap and one row more (#116)
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledWith(
-        '/resource/abc-123.json',
+        '/resource/abcd-1234.json',
         expect.objectContaining({
           $query: 'SELECT * WHERE amount > 1000 LIMIT 10001'
         }),
@@ -296,11 +296,11 @@ describe('Socrata Tools', () => {
     });
 
     it('should accept dataset_id directly for metadata operations', async () => {
-      await handleSocrataTool({ type: 'metadata', dataset_id: 'xyz-789' });
+      await handleSocrataTool({ type: 'metadata', dataset_id: 'wxyz-6789' });
 
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledTimes(1);
       expect(mockedFetchFromSocrataApi).toHaveBeenCalledWith(
-        '/api/views/xyz-789',
+        '/api/views/wxyz-6789',
         {},
         'https://data.cityofchicago.org'
       );

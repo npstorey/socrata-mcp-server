@@ -51,10 +51,10 @@ describe('limit_note: only on a reply the cap cut', () => {
     'SELECT sum((a + b)) AS total',
     "SELECT count(*) WHERE boro = 'Queens'",
     'SELECT count(id)'
-  ])('an aggregate is sent as written, with no note: %s', async (query) => {
+  ])('an aggregate that answers one row carries no note: %s', async (query) => {
     held = 1;
     const reply = await ask({ query });
-    expect(statements()).toEqual([query]);
+    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
     expect(reply.returned_rows).toBe(1);
     expect(reply).not.toHaveProperty('limit_note');
   });
@@ -63,10 +63,10 @@ describe('limit_note: only on a reply the cap cut', () => {
     ['a window function', 'SELECT boro, count(*) OVER () AS n'],
     ['an aggregate named in a literal', "SELECT boro WHERE note = 'count(*)'"],
     ['an aggregate in a subquery', 'SELECT boro WHERE id IN (SELECT max(:id) FROM @wxyz-5678)'],
-    ['an aggregate in one part of a union', 'SELECT count(*) UNION SELECT n FROM @wxyz-5678']
-  ])('%s is not an aggregate statement: it keeps the cap', async (_label, query) => {
+    ['an aggregate in one part of a union', 'SELECT count(*) UNION SELECT n FROM @wxyz-5678', ' |> SELECT :*, *']
+  ])('%s: the note says what a statement of raw rows can do', async (_label, query, stage = '') => {
     const reply = await ask({ query });
-    expect(statements()).toEqual([`${query} LIMIT ${CAP + 1}`]);
+    expect(statements()).toEqual([`${query}${stage} LIMIT ${CAP + 1}`]);
     expect(reply.returned_rows).toBe(CAP);
     expect(reply.limit_note).toContain(`Results limited to ${CAP} rows (safety default)`);
   });
@@ -150,6 +150,9 @@ describe('a phrase that begins with "select" is searched for', () => {
 });
 
 describe('a SoQL statement still runs as a statement', () => {
+  /** A LIMIT is sent asking for one row more (#121). */
+  const asSent = (query: string) => query.trim().replace(/LIMIT 2$/, 'LIMIT 3');
+
   it.each([
     'select boro',
     'SELECT *',
@@ -194,7 +197,7 @@ describe('a SoQL statement still runs as a statement', () => {
   ])('%s', async (query) => {
     await ask({ query });
     expect(statements()).toHaveLength(1);
-    expect(statements()[0].startsWith(query.trim())).toBe(true);
+    expect(statements()[0].startsWith(asSent(query))).toBe(true);
     // The same test decides whether a query names the dataset.
     await expect(ask({ query, dataset_id: undefined })).rejects.toThrow('Dataset ID');
   });
@@ -217,25 +220,26 @@ describe('a SoQL statement still runs as a statement', () => {
     ]) {
       await ask({ query });
       expect(statements(), query).toHaveLength(1);
-      expect(statements()[0].startsWith(query)).toBe(true);
+      expect(statements()[0].startsWith(asSent(query))).toBe(true);
     }
   });
 });
 
 describe('beside a full SoQL statement, the reply names what was not applied', () => {
   const STATEMENT = 'SELECT boro LIMIT 2';
+  const SENT = 'SELECT boro LIMIT 3';
   const all = { select: 'dba', where: 'score > 1', group: 'dba', having: 'count(*) > 1', order: 'dba', limit: 3, offset: 4 };
 
   it.each(Object.entries(all))('%s alone', async (name, value) => {
     const { search_note: note } = await ask({ query: STATEMENT, [name]: value });
-    expect(statements()).toEqual([STATEMENT]);
+    expect(statements()).toEqual([SENT]);
     expect(note).toMatch(new RegExp(`^${name} was not applied, because query is a full SoQL statement\\.`));
     expect(misclassifyingWordsIn(note ?? ''), note).toEqual([]);
   });
 
   it('every one sent, and only those', async () => {
     const { search_note: note } = await ask({ query: STATEMENT, ...all });
-    expect(statements()).toEqual([STATEMENT]);
+    expect(statements()).toEqual([SENT]);
     expect(note).toMatch(/^select, where, group, having, order, limit and offset were not applied,/);
     expect(misclassifyingWordsIn(note ?? ''), note).toEqual([]);
 
@@ -245,7 +249,7 @@ describe('beside a full SoQL statement, the reply names what was not applied', (
 
   it('q beside others: all are named, and how to apply q is still said', async () => {
     const { search_note: note } = await ask({ query: STATEMENT, q: 'pizza', where: 'score > 1', offset: 0 });
-    expect(statements()).toEqual([STATEMENT]);
+    expect(statements()).toEqual([SENT]);
     expect(note).toMatch(/^q, where and offset were not applied,/);
     expect(note).toContain("add SEARCH '<phrase>' to the statement, after ORDER BY and before LIMIT");
     expect(misclassifyingWordsIn(note ?? ''), note).toEqual([]);
