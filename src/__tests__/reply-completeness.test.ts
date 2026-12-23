@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleSocrataTool, socrataToolZodSchema } from '../tools/socrata-tools.js';
 import type { SearchResponse } from '../tools/search.js';
 import { groupsItsRows } from '../utils/soql-shape.js';
+import { rowsYielded } from './portal-rows.js';
 import { installStubPortal, isRowCount, type DataQueryBody } from './stub-portal.js';
 import { misclassifyingWordsIn } from './misclassifying-words.js';
 
@@ -97,6 +98,86 @@ describe('a SoQL statement with a LIMIT of its own', () => {
     held = 0;
     expect(await ask({ query: 'SELECT boro LIMIT 0' })).toMatchObject({ returned_rows: 0, has_more: false, total_rows: 0 });
   });
+});
+
+describe('a SoQL statement with an OFFSET (#124)', () => {
+  beforeEach(() => {
+    portal.restore();
+    portal = installStubPortal((body) => Array.from({ length: rowsYielded(body.query, held) }, () => ({ n: '0' })));
+  });
+
+  it.each([
+    'SELECT boro OFFSET 98',
+    'SELECT boro LIMIT 3 OFFSET 98',
+    'SELECT boro OFFSET 98 LIMIT 3',
+    'SELECT boro LIMIT 50 offset  98 -- the end',
+    'SELECT boro OFFSET /* the end */ 98',
+    'SELECT offset_days, boro OFFSET 98',
+    'SELECT DISTINCT boro LIMIT 3 OFFSET 98',
+    'SELECT boro, count(*) GROUP BY boro ORDER BY count(*) DESC LIMIT 3 OFFSET 98'
+  ])('%s: the last page counts the rows before it', async (query) => {
+    expect(await ask({ query })).toMatchObject({ returned_rows: 2, has_more: false, total_rows: 100 });
+  });
+
+  it('a last page that is full counts them too, and a page before it states no total', async () => {
+    expect(await ask({ query: 'SELECT boro LIMIT 3 OFFSET 97' })).toMatchObject({ returned_rows: 3, has_more: false, total_rows: 100 });
+    const before = await ask({ query: 'SELECT boro LIMIT 3 OFFSET 96' });
+    expect(before).toMatchObject({ returned_rows: 3, has_more: true });
+    expect(before).not.toHaveProperty('total_rows');
+  });
+
+  it.each(['SELECT boro OFFSET 100', 'SELECT boro LIMIT 3 OFFSET 200', 'SELECT boro LIMIT 0 OFFSET 100'])(
+    '%s: an empty page may be past the end, so no total is stated',
+    async (query) => {
+      const reply = await ask({ query });
+      expect(reply).toMatchObject({ returned_rows: 0, has_more: false });
+      expect(reply).not.toHaveProperty('total_rows');
+    }
+  );
+
+  it('OFFSET 0 is no offset: an empty page is an empty result', async () => {
+    for (held of [2, 0]) {
+      expect(await ask({ query: 'SELECT boro OFFSET 0' })).toMatchObject({ returned_rows: held, has_more: false, total_rows: held });
+    }
+  });
+
+  it.each([
+    ['a union', 100, 'SELECT boro OFFSET 98 UNION SELECT boro OFFSET 98'],
+    ['the last part of a union', 1, 'SELECT boro UNION SELECT boro OFFSET 98'],
+    ['a stage before the last', 100, 'SELECT boro OFFSET 98 |> SELECT boro'],
+    ['the last of two stages', 100, 'SELECT boro |> SELECT boro OFFSET 98'],
+    ['a subquery', 3, 'SELECT boro JOIN (SELECT id FROM @wxyz-5678 OFFSET 98) AS t ON t.id = id'],
+    ['a subquery, beside its own', 100, 'SELECT boro JOIN (SELECT id FROM @wxyz-5678 OFFSET 3) AS t ON t.id = id OFFSET 98'],
+    ['a quoted value', 3, "SELECT boro WHERE note = 'OFFSET 98'"],
+    ['a quoted value, beside its own', 100, "SELECT boro WHERE note = 'OFFSET 3' OFFSET 98"],
+    ['a comment', 3, 'SELECT boro -- OFFSET 98'],
+    ['a comment, beside its own', 100, 'SELECT boro /* OFFSET 3 */ OFFSET 98'],
+    ['a column of that name', 3, 'SELECT boro, `offset`']
+  ])('OFFSET in %s: no total is stated', async (_label, rows, query) => {
+    held = rows;
+    const reply = await ask({ query });
+    expect(reply).toMatchObject({ has_more: false });
+    expect(reply.returned_rows).toBeGreaterThan(0);
+    expect(reply).not.toHaveProperty('total_rows');
+  });
+
+  it.each([
+    'SELECT boro UNION SELECT boro',
+    'SELECT boro |> SELECT boro',
+    'SELECT boro JOIN (SELECT id FROM @wxyz-5678) AS t ON t.id = id'
+  ])('%s: with no OFFSET anywhere, the rows are still the total', async (query) => {
+    held = 2;
+    const reply = await ask({ query });
+    expect(reply).toMatchObject({ has_more: false, total_rows: reply.returned_rows });
+  });
+});
+
+it('beside no statement, an offset leaves the total what was counted (#124)', async () => {
+  for (const offset of [98, 200]) {
+    for (const limit of [3, 'all']) {
+      expect(await ask({ limit, offset })).toMatchObject({ returned_rows: offset === 98 ? 2 : 0, total_rows: 100 });
+    }
+  }
 });
 
 describe('a query that groups its rows', () => {
