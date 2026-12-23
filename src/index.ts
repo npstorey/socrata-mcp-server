@@ -817,6 +817,12 @@ function messagesOf(body: unknown): unknown[] {
   }
 }
 
+/** A request body's method, for the log: `unknown` for a body that names none, or is not JSON (#89). */
+function methodOf(body: unknown): string {
+  const method = (messagesOf(body)[0] as { method?: unknown } | null | undefined)?.method;
+  return typeof method === 'string' ? method : 'unknown';
+}
+
 /**
  * Start the HTTP transport on `port` (default: `PORT`, else 8000, as before) and return the
  * listening server. Exported so a test can drive the real Express handler on a port of its own
@@ -1255,7 +1261,7 @@ export async function startApp(port: number = Number(process.env.PORT) || 8000):
           timestamp: new Date().toISOString(),
           sessionId: res.getHeader('mcp-session-id'),
           contentType: res.getHeader('Content-Type'),
-          method: currentRequestBody ? (typeof currentRequestBody === 'string' ? JSON.parse(currentRequestBody).method : currentRequestBody.method) : 'unknown'
+          method: methodOf(currentRequestBody)
         });
         
         if (chunk) {
