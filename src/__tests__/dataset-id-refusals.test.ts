@@ -63,20 +63,33 @@ it('type query keeps the words of its refusal', async () => {
   }
 });
 
-describe('a dataset id is sent as before', () => {
+it.each(['metadata', 'metrics'])('type %s with no dataset named at all is refused in the same way (#124)', async (type) => {
+  for (const blank of [{}, { dataset_id: ' ' }, { query: '' }]) {
+    expect((await refusalOf({ type, ...blank })).message).toBe(`dataset_id is required for type=${type}`);
+  }
+});
+
+describe('a dataset id is sent without the spaces around it (#124), its letters as they came', () => {
   const VIEW = '/api/views/';
   it.each([
     ['metadata', { dataset_id: 'abcd-1234' }, [`${VIEW}abcd-1234`]],
     ['metadata', { query: 'ABCD-1234' }, [`${VIEW}ABCD-1234`]],
-    ['metadata', { dataset_id: ' abcd-1234 ' }, [`${VIEW}%20abcd-1234`]],
+    ['metadata', { dataset_id: ' abcd-1234 ' }, [`${VIEW}abcd-1234`]],
+    ['metadata', { dataset_id: '\tABCD-1234\n' }, [`${VIEW}ABCD-1234`]],
+    ['metadata', { query: ' abcd-1234 ' }, [`${VIEW}abcd-1234`]],
     ['metrics', { dataset_id: 'ABCD-1234' }, [`${VIEW}ABCD-1234`, '/resource/ABCD-1234.json']],
-    ['metrics', { query: ' abcd-1234 ' }, [`${VIEW}%20abcd-1234`, '/resource/%20abcd-1234%20.json']],
+    ['metrics', { dataset_id: ' abcd-1234 ' }, [`${VIEW}abcd-1234`, '/resource/abcd-1234.json']],
+    ['metrics', { query: ' abcd-1234 ' }, [`${VIEW}abcd-1234`, '/resource/abcd-1234.json']],
     ['query', { dataset_id: 'ABCD-1234' }, Array(2).fill('/api/v3/views/abcd-1234/query.json')],
     ['query', { query: ' ABCD-1234 ' }, Array(2).fill('/api/v3/views/abcd-1234/query.json')],
-    ['query', { dataset_id: ' abcd-1234 ' }, Array(2).fill('/resource/%20abcd-1234%20.json')]
+    ['query', { dataset_id: ' abcd-1234 ' }, Array(2).fill('/api/v3/views/abcd-1234/query.json')]
   ])('type %s, %o', async (type, args, paths) => {
     await ask({ type, ...args });
     expect(sent.sort()).toEqual([...paths].sort());
+  });
+
+  it('the reply of type metrics names it without them', async () => {
+    expect(await ask({ type: 'metrics', dataset_id: ' abcd-1234 ' })).toMatchObject({ id: 'abcd-1234' });
   });
 
   it('a phrase beside a dataset_id is still a phrase', async () => {
