@@ -9,6 +9,7 @@
       "allowWrite": ["~/.npm"]
     },
     "network": {
+      "allowLocalBinding": true,
       "allowedDomains": [
         "registry.npmjs.org",
         "github.com",

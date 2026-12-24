@@ -40,7 +40,17 @@ const PORTAL = 'portal-probe.invalid';
  */
 const NON_DEFAULT_LOOPBACK = '0.0.0.0';
 
-const PROXY_VARIABLES = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy'] as const;
+/** Cleared before the cases run and restored after them. axios reads `ALL_PROXY` too when it handles proxies itself. */
+const PROXY_VARIABLES = [
+  'HTTP_PROXY',
+  'http_proxy',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'ALL_PROXY',
+  'all_proxy',
+  'NO_PROXY',
+  'no_proxy'
+] as const;
 
 interface Origin {
   port: number;
