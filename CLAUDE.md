@@ -37,6 +37,9 @@ load-and-print a credentials file, even through a redaction filter.
 Node is pinned in `.node-version` (22); CI reads that file. Under a version manager a
 non-interactive shell has no `node` on `PATH` — load it first: `eval "$(fnm env)" && fnm use 22`.
 <!-- the sibling repo's ts#52 gate: every step exited 127 on a green branch and was reported as a failing gate -->
+In a sandboxed session `fnm env` cannot write its symlink and fails; run each command as
+`fnm exec --using 22 -- <command>`, e.g. `fnm exec --using 22 -- npm test`. The tests listen on
+local ports, which `sandbox.network.allowLocalBinding` in `.claude/settings.json` permits (#57).
 
 The three CI gates (`.github/workflows/ci.yml`), with what a pass looks like:
 
