@@ -8,7 +8,7 @@ The maintainer of this repository ([github.com/npstorey](https://github.com/npst
 
 ## What it does with your requests
 
-The server forwards each tool call to the public Socrata portal the call names. It returns what the portal answers. The portal sees the server's address, not yours. The server may send its own Socrata app token to the portal.
+The server forwards each tool call to the public Socrata portal the call names. It returns what the portal answers. The portal sees the server's address, not yours. The server may send its own Socrata app token to a portal; the operator chooses which portals receive the token. It calls any other portal without one, and that portal applies its lower rate for anonymous requests.
 
 ## What it logs
 
