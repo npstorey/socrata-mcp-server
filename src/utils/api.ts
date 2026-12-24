@@ -1,5 +1,6 @@
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { McpError, ErrorCode } from './mcp-errors.js';
+import { appTokenHeader, appTokenOnRedirect } from './app-token.js';
 import { allowanceMs, callBudget, timeBounds, type CallBudget } from './call-budget.js';
 import { summarizeRequest } from './log-summary.js';
 import { appendLimit } from './soql-limit.js';
@@ -94,7 +95,8 @@ function ranPastItsTime(e: unknown): boolean {
 /**
  * Execute an axios request within its call's time (./call-budget.ts), and retry on transient
  * failures. Uses exponential backoff with jitter for 429/5xx responses. `params` are the request's
- * own, for the log line when it runs past its time.
+ * own, for the log line when it runs past its time. The app token goes on here, for the portals that
+ * receive it (./app-token.ts).
  */
 async function requestWithRetry<T>(config: AxiosRequestConfig, params: Record<string, unknown>): Promise<AxiosResponse<T>> {
   const budget = callBudget();
@@ -120,6 +122,8 @@ async function requestWithRetry<T>(config: AxiosRequestConfig, params: Record<st
     try {
       return await axios({
         ...config,
+        headers: { ...config.headers, ...appTokenHeader(config.url!) },
+        beforeRedirect: appTokenOnRedirect,
         ...timeBounds(allowedMs),
         maxContentLength: MAX_RESPONSE_BYTES,
         maxBodyLength: MAX_REQUEST_BYTES
@@ -201,13 +205,6 @@ function redirectRefusal(response: AxiosResponse, requestUrl: string): McpError 
   );
 }
 
-// Read per request, not at import: src/index.ts loads .env (dotenv.config()) after every module
-// has been imported, so a token read at import missed one set in .env.
-function buildTokenHeader(): Record<string, string> {
-  const token = process.env.SOCRATA_APP_TOKEN ?? '';
-  return token ? { 'X-App-Token': token } : {};
-}
-
 function isDatasetPath(path: string): boolean {
   return DATASET_PATH_REGEX.test(path);
 }
@@ -284,8 +281,6 @@ export async function fetchFromSocrataApi<T>(path: string, params: Record<string
   }
 
   try {
-    const tokenHeader = buildTokenHeader();
-
     if (isDatasetPath(path)) {
       const datasetId = extractDatasetId(path);
       const url = buildSoda3Url(datasetId, baseUrl);
@@ -300,10 +295,7 @@ export async function fetchFromSocrataApi<T>(path: string, params: Record<string
         // endpoint that GET asks for the whole dataset. A redirect is refused instead, naming
         // where the portal points (`redirectRefusal`). The GET paths below still follow.
         maxRedirects: 0,
-        headers: {
-          ...tokenHeader,
-          'Content-Type': 'application/json'
-        }
+        headers: { 'Content-Type': 'application/json' }
       }, params);
       return response.data;
     }
@@ -314,8 +306,7 @@ export async function fetchFromSocrataApi<T>(path: string, params: Record<string
     const response = await requestWithRetry<T>({
       method: 'get',
       url,
-      params,
-      headers: tokenHeader
+      params
     }, params);
     return response.data;
   } catch (e: unknown) {
