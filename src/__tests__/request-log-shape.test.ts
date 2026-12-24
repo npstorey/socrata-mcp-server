@@ -19,7 +19,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import axios, { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { format } from 'node:util';
-import { request as httpRequest, type Server as HttpServer } from 'node:http';
+import { Agent, request as httpRequest, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { startApp } from '../index.js';
@@ -67,6 +67,7 @@ const fakePortal: AxiosAdapter = async (config) => {
       });
       throw new AxiosError('Request failed with status code 400', AxiosError.ERR_BAD_REQUEST, config, {}, refusal);
     }
+    if (query.startsWith('SELECT count(*)')) return answer(config, 200, [{ count: '2' }]);
     return answer(config, 200, [{ ':id': 'row-1', name: 'first' }, { ':id': 'row-2', name: 'second' }]);
   }
   if (url.pathname.startsWith('/api/catalog/v1')) {
@@ -127,19 +128,22 @@ function parseRpc(text: string): Rpc[] {
     .map((line) => JSON.parse(line.slice('data:'.length).trim()));
 }
 
+type Reply = { status: number; text: string; session: string | null; declared?: number; complete: boolean; reusedConnection: boolean };
+
 /**
- * One request on a connection of its own (`agent: false`), so a reply's framing cannot reach the
- * next exchange. The server's reply to a body that is not JSON declares the length of one body
- * (89 bytes) and sends the parse error's text, which is longer or shorter (measured 2026-11-03,
- * on main as on this branch); on a kept-alive connection its stray bytes failed the next request.
+ * One request, on a connection of its own unless `agent` holds one, so that no exchange depends on
+ * the framing of the reply before it. Until #89 a body that is not JSON was answered with a
+ * Content-Length of 89 and the parse error's text, longer or shorter; the test of that reply sends
+ * two requests on one connection.
  */
-function send(method: 'POST' | 'DELETE', body?: string): Promise<{ status: number; text: string; session: string | null }> {
+function send(method: 'POST' | 'DELETE', body?: string, agent: Agent | false = false): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       `${base}/mcp`,
       {
         method,
-        agent: false,
+        agent,
+        timeout: 3000,
         headers: {
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
@@ -153,10 +157,19 @@ function send(method: 'POST' | 'DELETE', body?: string): Promise<{ status: numbe
         res.on('error', reject);
         res.on('end', () => {
           const session = res.headers['mcp-session-id'];
-          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString(), session: typeof session === 'string' ? session : null });
+          const declared = res.headers['content-length'];
+          resolve({
+            status: res.statusCode ?? 0,
+            text: Buffer.concat(chunks).toString(),
+            session: typeof session === 'string' ? session : null,
+            declared: declared === undefined ? undefined : Number(declared),
+            complete: res.complete,
+            reusedConnection: req.reusedSocket
+          });
         });
       }
     );
+    req.on('timeout', () => req.destroy(new Error('the reply did not end: fewer bytes came than it declared')));
     req.on('error', reject);
     req.end(body);
   });
@@ -266,9 +279,9 @@ describe('a request is logged by its shape, never its text (#81)', () => {
     replies.badFetch = await call('tools/call', { name: 'fetch', arguments: { id: 'M81FETCHID' } });
     replies.prompt = await call('prompts/get', { name: 'find_dataset', arguments: { description: 'M81PROMPT' } });
     replies.skill = await call('prompts/get', { name: 'skill-guidance', arguments: { modality: 'M81MODALITY' } });
-    // A body that is not JSON: a parse error's message quotes the text it failed on. Only the log
-    // is read here; the reply's framing is mismatched (see `send`), so the client may refuse it.
-    await post('{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"get_data","arguments":{"where":"M81PARSE" oops').catch(() => undefined);
+    // A body that is not JSON: a parse error's message can quote the text it failed on. Only the
+    // log is read here; the reply is checked with the bodies of #89 below.
+    await post('{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"get_data","arguments":{"where":"M81PARSE" oops');
   }, 60_000);
 
   it('the markers reached the portal, so they were in play', () => {
@@ -309,5 +322,36 @@ describe('a request is logged by its shape, never its text (#81)', () => {
     expect(replies.refused.error?.message).toContain(REFUSE);
     expect(replies.badType.error?.code).toBeDefined();
     expect(replies.prompt.error).toBeUndefined();
+  });
+});
+
+describe('a body that is not a JSON-RPC message is answered whole, and is not logged (#89)', () => {
+  it.each([
+    // The parse error of this one quotes its first characters.
+    ['text', 'M81PARSE is not JSON'],
+    ['an object cut short', '{"jsonrpc":"2.0","id":99,"method":"M81CUT" oops'],
+    ['one character', '{'],
+    ['null', 'null']
+  ])('%s', async (_label, body) => {
+    const from = logLines.length;
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const refused = await send('POST', body, agent);
+      expect(refused.status).toBe(400);
+      expect(refused.declared).toBe(Buffer.byteLength(refused.text));
+      expect(JSON.parse(refused.text)).toMatchObject({ jsonrpc: '2.0', error: { code: -32700 }, id: null });
+
+      const next = await send('POST', JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} }), agent);
+      expect(next.reusedConnection).toBe(true);
+      expect(next.status).toBe(200);
+      expect(next.complete).toBe(true);
+      if (next.declared !== undefined) expect(next.declared).toBe(Buffer.byteLength(next.text));
+      expect(parseRpc(next.text)).toEqual([expect.objectContaining({ id: 7, result: expect.anything() })]);
+    } finally {
+      agent.destroy();
+    }
+    const logged = logLines.slice(from);
+    expect(logged.some((line) => line.startsWith('[Express] Response metadata:') && line.includes("method: 'unknown'"))).toBe(true);
+    expect(logged.filter((line) => MARKER.test(readable(line)))).toEqual([]);
   });
 });

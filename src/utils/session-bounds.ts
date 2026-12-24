@@ -7,10 +7,11 @@
  *
  * A session is idle when no request on it is open; its idle time runs from the end of its last
  * request. Opening a session past a caller's limit closes that caller's longest-idle session;
- * past the overall limit, the longest-idle session of any caller. When none is idle, the new
- * session is refused: 429 at the caller's limit, 503 at the overall limit. A trusted client's
- * sessions count toward the overall limit only. A session being opened is held under a key of
- * its own from the moment it is admitted, so sessions opened at once are counted.
+ * past the overall limit, the longest-idle session of any caller. The longest idle is the one whose
+ * last use came first, counted by use, since two uses can share a millisecond (#127). When none is
+ * idle, the new session is refused: 429 at the caller's limit, 503 at the overall limit. A trusted
+ * client's sessions count toward the overall limit only. A session being opened is held under a key
+ * of its own from the moment it is admitted, so sessions opened at once are counted.
  *
  * The overall limit and idle expiry apply in every deployment. The per-caller limit applies with
  * the request rate (CALLER_LIMITS=on, caller-limits.ts), because it needs each caller's own
@@ -38,7 +39,10 @@ type Entry<T> = {
   caller: string;
   trusted: boolean;
   pending: boolean;
+  /** When it was last used, for the idle limit. */
   lastUsed: number;
+  /** Its place in the order of uses, for eviction. */
+  use: number;
   active: number;
   close: () => Promise<void>;
 };
@@ -48,6 +52,7 @@ const PENDING = 'pending:';
 export class SessionStore<T> {
   private readonly entries = new Map<string, Entry<T>>();
   private nextPending = 0;
+  private uses = 0;
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -89,7 +94,7 @@ export class SessionStore<T> {
       evictable.forEach((key) => void this.close(key));
     }
     const key = `${PENDING}${this.nextPending++}`;
-    this.entries.set(key, { value, caller, trusted, pending: true, lastUsed: this.now(), active: 0, close });
+    this.entries.set(key, { value, caller, trusted, pending: true, ...this.used(), active: 0, close });
     return { key };
   }
 
@@ -99,7 +104,7 @@ export class SessionStore<T> {
     if (!entry) return;
     this.entries.delete(key);
     entry.pending = false;
-    entry.lastUsed = this.now();
+    Object.assign(entry, this.used());
     this.entries.set(sessionId, entry);
   }
 
@@ -115,7 +120,7 @@ export class SessionStore<T> {
       void this.close(sessionId);
       return undefined;
     }
-    entry.lastUsed = this.now();
+    Object.assign(entry, this.used());
     return entry.value;
   }
 
@@ -124,13 +129,13 @@ export class SessionStore<T> {
     const entry = this.entries.get(key);
     if (!entry) return () => {};
     entry.active += 1;
-    entry.lastUsed = this.now();
+    Object.assign(entry, this.used());
     let ended = false;
     return () => {
       if (ended) return;
       ended = true;
       entry.active = Math.max(0, entry.active - 1);
-      entry.lastUsed = this.now();
+      Object.assign(entry, this.used());
     };
   }
 
@@ -161,13 +166,18 @@ export class SessionStore<T> {
     return [...this.entries.keys()];
   }
 
+  /** What a use sets on a session. */
+  private used(): Pick<Entry<T>, 'lastUsed' | 'use'> {
+    return { lastUsed: this.now(), use: ++this.uses };
+  }
+
   private expired(entry: Entry<T>, settings: SessionSettings): boolean {
     return entry.active === 0 && this.now() - entry.lastUsed > settings.idleMs;
   }
 
   /** The `n` longest-idle keys among `candidates`, or undefined when fewer than `n` are idle. */
   private longestIdle(candidates: Array<[string, Entry<T>]>, n: number): string[] | undefined {
-    const idle = candidates.filter(([, e]) => e.active === 0).sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
+    const idle = candidates.filter(([, e]) => e.active === 0).sort(([, a], [, b]) => a.use - b.use);
     return idle.length >= n ? idle.slice(0, n).map(([key]) => key) : undefined;
   }
 }

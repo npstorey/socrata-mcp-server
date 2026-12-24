@@ -69,7 +69,7 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    # The whole handshake is three requests. If it has not finished in five
+    # The script sends about a dozen short requests. If it has not finished in five
     # minutes something is wrong in a way the script's own 30s-per-request
     # timeouts did not catch, and hanging the runner helps nobody.
     timeout-minutes: 5

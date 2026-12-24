@@ -3,15 +3,18 @@
  * Deployed-endpoint smoke: does the LIVE hosted /mcp still speak MCP at the
  * current protocol revision? (socrata-mcp-server#44, suggested fix 2.)
  *
- * Three exchanges, each initialize → tools/list → DELETE (see EXCHANGES):
+ * Four exchanges, each initialize → tools/list → DELETE (see EXCHANGES):
  *   1. a current client: initialize at PROTOCOL_VERSION, with MCP-Protocol-Version
  *      on every request;
- *   2. the civic-ai-tools website's own handshake: initialize at
- *      APP_PROTOCOL_VERSION and no MCP-Protocol-Version header on any request;
+ *   2. a legacy client with no version header: initialize at
+ *      LEGACY_PROTOCOL_VERSION and no MCP-Protocol-Version header on any request;
  *   3. a client asking for a revision the server does not implement
  *      (UNSUPPORTED_PROTOCOL_VERSION): initialize must answer a revision in
  *      SUPPORTED_PROTOCOL_VERSIONS, and the next request at that revision must
- *      succeed (socrata-mcp-server#70).
+ *      succeed (socrata-mcp-server#70);
+ *   4. the civic-ai-tools website's client: a server/discover probe, refused;
+ *      initialize at LEGACY_PROTOCOL_VERSION; notifications/initialized; then
+ *      MCP-Protocol-Version at the answered revision on every request.
  *
  * WHY THIS EXISTS — the breakage class this catches is Render-side drift, which
  * is invisible to the unit suite by construction and uncorrelated with commits
@@ -56,7 +59,7 @@
  *   node scripts/smoke-deployed-endpoint.mjs
  *   SMOKE_MCP_URL=https://example.invalid/mcp node scripts/smoke-deployed-endpoint.mjs
  *
- * Exit codes: 0 = the deployed endpoint passes all three exchanges. 1 = any one
+ * Exit codes: 0 = the deployed endpoint passes all four exchanges. 1 = any one
  * fails, or the endpoint could not be reached. Every exchange runs and reports
  * even when an earlier one failed, unless the endpoint was unreachable (then the
  * rest are reported as not run). Everything needed to diagnose a failure is
@@ -105,14 +108,16 @@ const PROTOCOL_VERSION = '2025-11-25';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
 
 /**
- * The civic-ai-tools website's handshake (its src/lib/mcp/client.ts):
- * initialize at this revision, then requests carrying mcp-session-id and never
- * an MCP-Protocol-Version header. Production must keep answering it as it did
- * on 2026-09-26.
+ * The revision exchanges 2 and 4 ask for. A client of a revision before
+ * 2025-06-18 sends no MCP-Protocol-Version header (exchange 2; the website's
+ * client was one until 2026-09-27). The website's client asks for it still.
  */
-const APP_PROTOCOL_VERSION = '2024-11-05';
+const LEGACY_PROTOCOL_VERSION = '2024-11-05';
 
-/** A later revision that SDK 1.30.0 does not implement (socrata-mcp-server#70). */
+/**
+ * A later revision that SDK 1.30.0 does not implement (socrata-mcp-server#70),
+ * and the one the website's client probes for.
+ */
 const UNSUPPORTED_PROTOCOL_VERSION = '2026-07-28';
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -261,14 +266,23 @@ function isRetryableStatus(status) {
 }
 
 /**
- * The three exchanges. `versionHeader` says what MCP-Protocol-Version each
+ * The four exchanges. `versionHeader` says what MCP-Protocol-Version each
  * request carries:
  *   'requested' — the requested revision on every request, initialize included;
- *   'none'      — no header on any request (the website's client);
+ *   'none'      — no header on any request (a client older than the header);
  *   'answered'  — none on initialize (the client has no agreed revision yet),
  *                 then the revision the server answered.
  * `checkAnswered` returns null when the answered revision is right, else why not.
+ * `asTheWebsite` adds what the website's client sends around initialize: the
+ * probe before it and the notification after it (its src/lib/mcp/client.ts, read
+ * at 315f0ae: `probeEra`, `initializeSession`, `sendInitializedNotification`).
  */
+const answeredLegacyRevision = (answered) =>
+  answered === LEGACY_PROTOCOL_VERSION
+    ? null
+    : `sent protocolVersion ${LEGACY_PROTOCOL_VERSION}, which the SDK supports, ` +
+      `and got ${JSON.stringify(answered)} back. Production answered it unchanged on 2026-09-26.`;
+
 const EXCHANGES = [
   {
     name: 'current client',
@@ -283,14 +297,10 @@ const EXCHANGES = [
           'supports it — inspect both before anything else.',
   },
   {
-    name: "the website's handshake",
-    requested: APP_PROTOCOL_VERSION,
+    name: 'legacy client, no version header',
+    requested: LEGACY_PROTOCOL_VERSION,
     versionHeader: 'none',
-    checkAnswered: (answered) =>
-      answered === APP_PROTOCOL_VERSION
-        ? null
-        : `sent protocolVersion ${APP_PROTOCOL_VERSION} (the civic-ai-tools website's handshake), ` +
-          `got ${JSON.stringify(answered)} back. Production answered it unchanged on 2026-09-26.`,
+    checkAnswered: answeredLegacyRevision,
   },
   {
     name: 'unsupported version',
@@ -303,6 +313,13 @@ const EXCHANGES = [
           `and got ${JSON.stringify(answered)} back — not one of ${SUPPORTED_PROTOCOL_VERSIONS.join(', ')}. ` +
           'Agreeing to a revision the SDK does not support is socrata-mcp-server#70: the next request ' +
           'at that revision is refused (shown below).',
+  },
+  {
+    name: "the website's client",
+    requested: LEGACY_PROTOCOL_VERSION,
+    versionHeader: 'answered',
+    checkAnswered: answeredLegacyRevision,
+    asTheWebsite: true,
   },
 ];
 
@@ -321,11 +338,67 @@ function describeHeaderMode(exchange) {
   }
 }
 
-/** POST tools/list on a session, with the given MCP-Protocol-Version (or none). */
-function sendToolsList(exchange, sessionId, version) {
+/**
+ * The website's first contact: `server/discover`, a request of a revision this
+ * server does not implement. The client reads any refusal but -32022 as "speak
+ * initialize", so a server that starts to answer it has moved the website to
+ * another exchange, and this one no longer says what the website sends.
+ */
+async function probeAsTheWebsite(exchange) {
+  const label = `${exchange.name}: server/discover`;
+  log(`→ POST server/discover (MCP-Protocol-Version: ${UNSUPPORTED_PROTOCOL_VERSION}, no session)`);
+  const probe = await send({
+    method: 'POST',
+    label,
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...protocolHeader(UNSUPPORTED_PROTOCOL_VERSION),
+      'mcp-method': 'server/discover',
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 0,
+      method: 'server/discover',
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': UNSUPPORTED_PROTOCOL_VERSION,
+          'io.modelcontextprotocol/clientInfo': { name: 'deployed-endpoint-smoke', version: '1.0.0' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    }),
+  });
+  if (isRetryableStatus(probe.response.status)) {
+    throw new SmokeFailure(`${label}: HTTP ${probe.response.status} ${probe.response.statusText} (transport-level; retryable)`, {
+      retryable: true,
+      detail: [...probe.sentDetail, ...probe.receivedDetail],
+    });
+  }
+  check(probe.response.status === 400, `${label}: expected the refusal HTTP 400, got ${probe.response.status}`, probe);
+  const code = parseRpcBody(probe.rawBody, { label, ...probe }).error?.code;
+  check(code !== -32022, `${label}: refused with -32022, which the website's client reads as a server of the newer era`, probe);
+  log(`← 400 in ${probe.ms}ms; code ${code}: the client goes on to initialize`);
+}
+
+/** The website's `notifications/initialized`, on the new session at the answered revision. */
+async function notifyInitialized(exchange, sessionId, version) {
+  log(`→ POST notifications/initialized (MCP-Protocol-Version: ${version}, session ${sessionId})`);
+  const notified = await sendOnSession(exchange, sessionId, version, { method: 'notifications/initialized' });
+  check(
+    notified.response.status === 202,
+    `${exchange.name}: notifications/initialized: expected HTTP 202, got ${notified.response.status}`,
+    notified
+  );
+  log(`← 202 in ${notified.ms}ms`);
+}
+
+/** POST one message on a session, with the given MCP-Protocol-Version (or none). */
+function sendOnSession(exchange, sessionId, version, message) {
   return send({
     method: 'POST',
-    label: `${exchange.name}: tools/list`,
+    label: `${exchange.name}: ${message.method}`,
     headers: {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
@@ -333,8 +406,12 @@ function sendToolsList(exchange, sessionId, version) {
       'mcp-session-id': sessionId,
       'user-agent': USER_AGENT,
     },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    body: JSON.stringify({ jsonrpc: '2.0', ...message }),
   });
+}
+
+function sendToolsList(exchange, sessionId, version) {
+  return sendOnSession(exchange, sessionId, version, { id: 2, method: 'tools/list', params: {} });
 }
 
 /**
@@ -376,6 +453,8 @@ async function closeSession(exchange, sessionId, version) {
  */
 async function attempt(exchange) {
   const label = (step) => `${exchange.name}: ${step}`;
+
+  if (exchange.asTheWebsite) await probeAsTheWebsite(exchange);
 
   // ---- Step 1: initialize --------------------------------------------------
   log(
@@ -487,6 +566,8 @@ async function attempt(exchange) {
   log(`  serverInfo = ${serverInfo.name} ${serverInfo.version ?? '(no version)'}`);
   log(`  mcp-session-id = ${sessionId}`);
 
+  if (exchange.asTheWebsite) await notifyInitialized(exchange, sessionId, laterVersion);
+
   // ---- Step 2: tools/list — THE outage-class probe -------------------------
   // This is the step that catches protocol skew. It is not optional garnish.
   //
@@ -506,8 +587,8 @@ async function attempt(exchange) {
   // SDK's ceiling. Drop this step and the smoke stops testing what it is for.
   //
   // It also proves the allocated session actually works, not merely that one
-  // was handed out. In the website's handshake it carries no version header, as
-  // that client never sends one.
+  // was handed out. In exchange 2 it carries no version header, as a client of
+  // that revision sends none.
   log(
     `→ POST tools/list (${laterVersion === undefined ? 'no MCP-Protocol-Version' : `MCP-Protocol-Version: ${laterVersion}`}, session ${sessionId})`
   );
@@ -586,7 +667,7 @@ async function runExchange(exchange) {
 
 async function main() {
   log(`target   : ${endpoint}${endpoint === DEFAULT_ENDPOINT ? ' (default)' : ' (SMOKE_MCP_URL)'}`);
-  log(`protocol : ${PROTOCOL_VERSION}; the website's ${APP_PROTOCOL_VERSION}; unsupported ${UNSUPPORTED_PROTOCOL_VERSION}`);
+  log(`protocol : ${PROTOCOL_VERSION}; legacy ${LEGACY_PROTOCOL_VERSION}; unsupported ${UNSUPPORTED_PROTOCOL_VERSION}`);
   log(`node     : ${process.version}`);
   log(`started  : ${new Date().toISOString()}`);
 

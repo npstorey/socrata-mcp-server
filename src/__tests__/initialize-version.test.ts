@@ -22,8 +22,8 @@
  *     `startApp()` wires `/mcp` (Accept shim, `express.text`, the raw text body handed on as
  *     `parsedBody`). For each row: `initialize`, then `tools/list` carrying
  *     `MCP-Protocol-Version` equal to the version the server answered, which must be 200 — the
- *     step that caught #70. Plus the website's own handshake: `initialize` at `2024-11-05` and
- *     no `MCP-Protocol-Version` header on any request.
+ *     step that caught #70. Plus a legacy client with no version header: `initialize` at
+ *     `2024-11-05` and no `MCP-Protocol-Version` header on any request.
  *
  * WHY NOT THE EXISTING TESTS. `protocol-ceiling.test.ts` builds a stock `Server` behind the
  * transport (a replica of the chain, not this server's handler), and `openai-initialize.test.ts`
@@ -65,7 +65,7 @@ const UNSUPPORTED: Row[] = [
 ];
 
 const SUPPORTED: Row[] = [
-  { requested: '2024-11-05', answered: '2024-11-05', why: "the website client's handshake" },
+  { requested: '2024-11-05', answered: '2024-11-05', why: 'a legacy client, and what the website asks for' },
   { requested: '2025-06-18', answered: '2025-06-18', why: 'a supported earlier revision' },
   { requested: '2025-11-25', answered: '2025-11-25', why: 'the latest supported revision' }
 ];
@@ -335,7 +335,7 @@ describe('the next request: OpenAICompatibleTransport over the SDK Streamable HT
     }
   );
 
-  test("the website's handshake: initialize at 2024-11-05, no MCP-Protocol-Version on any request", async () => {
+  test('a legacy client with no version header: initialize at 2024-11-05, no MCP-Protocol-Version on any request', async () => {
     const app = await buildMcpApp();
     const init = await postInitialize(app, '2024-11-05');
     expect(init.response.status, init.response.body).toBe(200);
