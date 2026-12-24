@@ -12,7 +12,6 @@
  * Each test sets the variable after the modules have loaded, which is what dotenv does.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
-import http from 'node:http';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -20,6 +19,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchFromSocrataApi } from '../utils/api.js';
 import { UNIFIED_SOCRATA_TOOL } from '../tools/socrata-tools.js';
+import { loopbackPortals, type LoopbackPortals } from './loopback-portals.js';
 
 const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], {
   cwd: fileURLToPath(new URL('.', import.meta.url)),
@@ -27,41 +27,27 @@ const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], {
 }).trim();
 
 const APP_TOKEN = 'SOCRATA_APP_TOKEN';
-const saved = { cap: process.env.MAX_RAW_ROWS, token: process.env[APP_TOKEN] };
+const APP_TOKEN_PORTALS = 'SOCRATA_APP_TOKEN_PORTALS';
+const saved = { cap: process.env.MAX_RAW_ROWS, token: process.env[APP_TOKEN], portals: process.env[APP_TOKEN_PORTALS] };
 
 afterEach(() => {
   if (saved.cap === undefined) delete process.env.MAX_RAW_ROWS;
   else process.env.MAX_RAW_ROWS = saved.cap;
   if (saved.token === undefined) delete process.env[APP_TOKEN];
   else process.env[APP_TOKEN] = saved.token;
+  if (saved.portals === undefined) delete process.env[APP_TOKEN_PORTALS];
+  else process.env[APP_TOKEN_PORTALS] = saved.portals;
 });
 
 describe('settings loaded after the modules, as dotenv loads them', () => {
-  let origin: { base: string; headers: http.IncomingHttpHeaders[]; close: () => Promise<void> };
+  let portals: LoopbackPortals;
 
   beforeAll(async () => {
-    const headers: http.IncomingHttpHeaders[] = [];
-    const server = http.createServer((req, res) => {
-      headers.push(req.headers);
-      req.resume();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end('[]');
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const { port } = server.address() as { port: number };
-    origin = {
-      base: `http://127.0.0.1:${port}`,
-      headers,
-      close: () =>
-        new Promise((resolve) => {
-          server.closeAllConnections();
-          server.close(() => resolve());
-        })
-    };
+    portals = await loopbackPortals();
   });
 
   afterAll(async () => {
-    await origin.close();
+    await portals.close();
   });
 
   it('MAX_RAW_ROWS: the cap the get_data description states is the one set after load', () => {
@@ -70,10 +56,12 @@ describe('settings loaded after the modules, as dotenv loads them', () => {
     expect(limit.description).toContain('at most 3 rows per call');
   });
 
-  it('the app token set after load is sent with a portal request', async () => {
+  it('the app token, and the portals that receive it, are the ones set after load', async () => {
     process.env[APP_TOKEN] = 'app-token-set-after-load';
-    await fetchFromSocrataApi('/resource/abcd-1234.json', { $limit: 1 }, origin.base);
-    expect(origin.headers.at(-1)?.['x-app-token']).toBe('app-token-set-after-load');
+    process.env[APP_TOKEN_PORTALS] = 'data.listed.example';
+    await fetchFromSocrataApi('/resource/abcd-1234.json', { $limit: 1 }, 'https://data.listed.example');
+    await fetchFromSocrataApi('/resource/abcd-1234.json', { $limit: 1 }, 'https://data.other.example');
+    expect(portals.seen.map((request) => request.token)).toEqual(['app-token-set-after-load', undefined]);
   });
 
   it('no module reads process.env in its body, where it runs before .env is loaded', () => {
