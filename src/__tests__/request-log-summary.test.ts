@@ -13,6 +13,11 @@ import { summarizeArgs, summarizeCall, summarizeError, summarizeMessage, summari
 const TEXT = 'M81TEXT';
 
 describe('summarizeCall', () => {
+  it('names the portal of a call that gives it as a web address', () => {
+    const line = summarizeCall('get_data', { domain: 'https://portal.example.test:443/Some-Title/abcd-1234?x=1' }, 'default.example.test');
+    expect(line).toContain('portal=portal.example.test ');
+  });
+
   it('names the tool, portal and dataset, each text argument by length, limit and offset as numbers', () => {
     const line = summarizeCall('get_data', {
       type: 'query',
