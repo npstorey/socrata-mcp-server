@@ -13,13 +13,6 @@ import { summarizeArgs, summarizeCall, summarizeError, summarizeMessage, summari
 const TEXT = 'M81TEXT';
 
 describe('summarizeCall', () => {
-  it.each(['/Some-Topic/City-Jobs/abcd-1234', '/dataset/City-Jobs/abcd-1234/row/wxyz-5678', '/d/ABCD-1234?row_id=wxyz-5678'])(
-    'names the dataset that fetch reads in a web address: %s',
-    (path) => {
-      expect(summarizeCall('fetch', { id: `https://portal.example.test${path}` })).toContain('portal=portal.example.test dataset=abcd-1234 ');
-    }
-  );
-
   it('names the tool, portal and dataset, each text argument by length, limit and offset as numbers', () => {
     const line = summarizeCall('get_data', {
       type: 'query',
@@ -58,6 +51,13 @@ describe('summarizeCall', () => {
     const line = summarizeCall('fetch', { id: `record:portal.example.test:abcd-1234:${TEXT}` });
     expect(line).toBe(`tool=fetch portal=portal.example.test dataset=abcd-1234 args=id:${`record:portal.example.test:abcd-1234:${TEXT}`.length}`);
   });
+
+  it.each(['/Some-Topic/City-Jobs/abcd-1234', '/dataset/City-Jobs/abcd-1234/row/wxyz-5678', '/d/ABCD-1234?row_id=wxyz-5678'])(
+    'names the dataset that fetch reads in a web address: %s',
+    (path) => {
+      expect(summarizeCall('fetch', { id: `https://portal.example.test${path}` })).toContain('portal=portal.example.test dataset=abcd-1234 ');
+    }
+  );
 
   it('shows a tool or argument name that is not name-shaped by its length', () => {
     expect(summarizeCall(`${TEXT} please`, { [`${TEXT} key`]: 'x' })).not.toContain(TEXT);
