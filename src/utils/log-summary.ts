@@ -141,7 +141,7 @@ export function logClient(name: unknown, version: unknown): string {
 
 function hostOf(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const bare = value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const bare = value.trim().replace(/^https?:\/\//i, '').replace(/(?::\d+)?(?:[/?#].*)?$/s, '');
   return HOST.test(bare) ? bare.toLowerCase() : undefined;
 }
 
