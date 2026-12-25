@@ -723,7 +723,7 @@ function tryParseUrlIdentifier(input: string): ParsedFetchIdentifier | null {
     const domain = url.hostname.toLowerCase();
 
     let recordId: string | undefined;
-    const rowMatch = url.pathname.match(/row\/(row-[^\/?]+|[^\/?]+)/i);
+    const rowMatch = url.pathname.match(/\/row\/(row-[^\/?]+|[^\/?]+)/i);
     if (rowMatch && rowMatch[1]) {
       recordId = decodeURIComponent(rowMatch[1]);
     } else {

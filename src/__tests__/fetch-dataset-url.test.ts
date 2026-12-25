@@ -29,6 +29,8 @@ describe('fetch by the address of a dataset', () => {
     '/City-Government/City-Jobs/7ym2-wayt',
     '/Data-Sets/City-Jobs/7ym2-wayt/data?no_mobile=true',
     '/dataset/Popular-Baby-Names/7ym2-wayt/',
+    '/Housing/Rent-Escrow/7ym2-wayt',
+    '/Grow/Trees/7ym2-wayt',
     '/dataset/7ym2-wayt',
     '/d/7YM2-WAYT',
     '/resource/7ym2-wayt.json',
