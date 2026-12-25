@@ -182,11 +182,13 @@ export function summarizeCall(tool: unknown, args: unknown, defaultPortal?: stri
   let portal = hostOf(record.domain) ?? hostOf(record.portal);
   let dataset = typeof record.dataset_id === 'string' && DATASET_ID.test(record.dataset_id.trim()) ? record.dataset_id.trim() : undefined;
   if (typeof record.id === 'string') {
-    const segments = record.id.trim().replace(/\/row\/.*$|[?#].*$/is, '').split(/[:/]/);
+    const id = record.id.trim().replace(/\/row\/.*$|[?#].*$/is, '');
+    const segments = id.split(/[:/]/);
     for (const segment of segments) portal ??= hostOf(segment);
     // In a web address the last one, as `fetch` reads it: a title before it can have that shape.
-    if (record.id.includes('/')) segments.reverse();
-    dataset ??= segments.find((segment) => DATASET_ID.test(segment));
+    dataset ??= /^(?:record|dataset):/i.test(id) || !id.includes('/')
+      ? segments.find((segment) => DATASET_ID.test(segment))
+      : id.match(/(?<=\/)[a-z0-9]{4}-[a-z0-9]{4}(?=[/.]|$)/gi)?.at(-1);
   }
   parts.push(`portal=${portal ?? hostOf(defaultPortal) ?? 'none'}`);
   if (dataset) parts.push(`dataset=${dataset.toLowerCase()}`);
