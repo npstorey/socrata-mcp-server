@@ -4,6 +4,7 @@ import { appTokenHeader, appTokenOnRedirect } from './app-token.js';
 import { allowanceMs, callBudget, timeBounds, type CallBudget } from './call-budget.js';
 import { summarizeRequest } from './log-summary.js';
 import { appendLimit } from './soql-limit.js';
+import { joinsStatements } from './soql-shape.js';
 import { MIN_INTERVAL_ENV, minIntervalMs, retryAfterMs, takeTurn } from './portal-pacing.js';
 
 // No default portal lives here. Every request names the portal of the call it serves: callers
@@ -234,6 +235,44 @@ function buildSoda3Payload(params: Record<string, unknown>): Record<string, unkn
   return payload;
 }
 
+/**
+ * Portals that refused a data query for want of an app token (#96), by host. Every portal measured on
+ * 2026-12-25 (New York City and State, Chicago, San Francisco) answers one without a token 403
+ * `authentication_required`, and answers the same statement as a GET of /resource/<id>.json. So the
+ * portal is asked that way instead, and from then on asked that way first. Emptied when it is full:
+ * the cost is one refused request to a portal asked again.
+ */
+const refusesWithoutToken = new Set<string>();
+const MAX_REMEMBERED_REFUSALS = 1_000;
+
+/** For tests: forget which portals refused. */
+export function forgetTokenRefusals(): void {
+  refusesWithoutToken.clear();
+}
+
+function asksForAToken(e: unknown): boolean {
+  return (
+    axios.isAxiosError(e) &&
+    e.response?.status === 403 &&
+    (e.response.data as { code?: unknown } | undefined)?.code === 'authentication_required'
+  );
+}
+
+/** A data query to a portal that receives no app token, on the path that takes one without it. */
+async function queryWithoutToken<T>(datasetId: string, baseUrl: string, statement: string, params: Record<string, unknown>): Promise<T> {
+  const url = `${baseUrl.replace(/\/$/, '')}/resource/${datasetId}.json`;
+  // That path answers a UNION, INTERSECT or MINUS with a 500 or a bare 403.
+  if (joinsStatements(statement)) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      `The portal ${new URL(url).host} answers a UNION, INTERSECT or MINUS only to a request with an app token, and this server sends it none, so nothing is returned. Send each part as its own query. (An operator can set SOCRATA_APP_TOKEN and name the portal in SOCRATA_APP_TOKEN_PORTALS.)`
+    );
+  }
+  // As on the other data path, a redirect is refused and not followed (#75).
+  const response = await requestWithRetry<T>({ method: 'get', url, params: { $query: statement }, maxRedirects: 0 }, params);
+  return response.data;
+}
+
 function buildSoda3QueryString(params: Record<string, unknown>): string {
   if (typeof params.$query === 'string' && params.$query.trim().length > 0) {
     return params.$query.trim();
@@ -285,19 +324,31 @@ export async function fetchFromSocrataApi<T>(path: string, params: Record<string
       const datasetId = extractDatasetId(path);
       const url = buildSoda3Url(datasetId, baseUrl);
       const payload = buildSoda3Payload(params);
+      const { host } = new URL(url);
+      const withoutToken = Object.keys(appTokenHeader(url)).length === 0;
 
-      const response = await requestWithRetry<T>({
-        method: 'post',
-        url,
-        data: payload,
-        // Never follow a redirect on a data query (#75). Axios follows through follow-redirects,
-        // which re-sends a POST answered 301 or 302 as a GET without its body, and on this
-        // endpoint that GET asks for the whole dataset. A redirect is refused instead, naming
-        // where the portal points (`redirectRefusal`). The GET paths below still follow.
-        maxRedirects: 0,
-        headers: { 'Content-Type': 'application/json' }
-      }, params);
-      return response.data;
+      if (withoutToken && refusesWithoutToken.has(host)) {
+        return await queryWithoutToken<T>(datasetId, baseUrl, String(payload.query), params);
+      }
+      try {
+        const response = await requestWithRetry<T>({
+          method: 'post',
+          url,
+          data: payload,
+          // Never follow a redirect on a data query (#75). Axios follows through follow-redirects,
+          // which re-sends a POST answered 301 or 302 as a GET without its body, and on this
+          // endpoint that GET asks for the whole dataset. A redirect is refused instead, naming
+          // where the portal points (`redirectRefusal`). The GET paths below still follow.
+          maxRedirects: 0,
+          headers: { 'Content-Type': 'application/json' }
+        }, params);
+        return response.data;
+      } catch (e: unknown) {
+        if (!withoutToken || !asksForAToken(e)) throw e;
+        if (refusesWithoutToken.size >= MAX_REMEMBERED_REFUSALS) refusesWithoutToken.clear();
+        refusesWithoutToken.add(host);
+        return await queryWithoutToken<T>(datasetId, baseUrl, String(payload.query), params);
+      }
     }
 
     const trimmedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;

@@ -83,7 +83,8 @@ async function detectIdField(datasetId: string, domain: string): Promise<string>
     const baseUrl = `https://${domain}`;
     const sample = await fetchFromSocrataApi<Record<string, unknown>[]>(
       `/resource/${datasetId}.json`,
-      { $limit: 1 },
+      // Without an app token a portal leaves its system fields out of `*` (#96).
+      { $select: ':*, *', $limit: 1 },
       baseUrl
     );
     
