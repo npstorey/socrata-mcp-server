@@ -261,7 +261,7 @@ function asksForAToken(e: unknown): boolean {
 /** A data query to a portal that receives no app token, on the path that takes one without it. */
 async function queryWithoutToken<T>(datasetId: string, baseUrl: string, statement: string, params: Record<string, unknown>): Promise<T> {
   const url = `${baseUrl.replace(/\/$/, '')}/resource/${datasetId}.json`;
-  // That path answers a UNION, INTERSECT or MINUS with a 500.
+  // That path answers a UNION, INTERSECT or MINUS with a 500 or a bare 403.
   if (joinsStatements(statement)) {
     throw new McpError(
       ErrorCode.InvalidParams,

@@ -104,6 +104,8 @@ describe('a portal that refuses a data query without a token', () => {
     expect(refusal.message).toContain('Send each part as its own query');
     expect(refusal.message).toContain('SOCRATA_APP_TOKEN_PORTALS');
     expect(misclassifyingWordsIn(refusal.message)).toEqual([]);
+    const inside = 'SELECT boro JOIN (SELECT boro AS b FROM @wxyz-5678 UNION SELECT boro AS b FROM @wxyz-5678) AS t ON boro = @t.b';
+    await expect(ask({ query: inside })).rejects.toThrow('Send each part as its own query');
     expect(paths()).toEqual(['post']);
     await ask({ query: "SELECT boro WHERE note = 'UNION'" });
     expect(paths()).toEqual(['post', 'get']);

@@ -64,7 +64,7 @@ export function returnsFewerThanMatch(statement: string): boolean {
   return groupsItsRows(statement) || SET_OPERATOR.test(text) || /\bSELECT\s+DISTINCT\b/i.test(text);
 }
 
-/** Whether `statement` joins parts with UNION, INTERSECT or MINUS. */
+/** Whether `statement` joins parts with UNION, INTERSECT or MINUS, in a subquery too. */
 export function joinsStatements(statement: string): boolean {
-  return SET_OPERATOR.test(readCode(statement).text);
+  return SET_OPERATOR.test(statement.replace(NOT_CODE, ' '));
 }
