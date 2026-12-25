@@ -693,7 +693,9 @@ export const handleColumnInfoTool = handleColumnInfo;
 export const handleDataAccessTool = handleDataAccess;
 
 const STRICT_DATASET_ID_REGEX = /^[a-z0-9]{4}-[a-z0-9]{4}$/i;
-const DATASET_ID_IN_PATH_REGEX = /[a-z0-9]{4}-[a-z0-9]{4}/i;
+// A whole segment of the path, with or without an extension: a title before it can hold text of this
+// shape ("Automated-Traffic" holds `ated-Traf`).
+const DATASET_ID_IN_PATH_REGEX = /(?<=\/)[a-z0-9]{4}-[a-z0-9]{4}(?=[/.]|$)/gi;
 
 interface ParsedFetchIdentifier {
   kind: 'dataset' | 'record';
@@ -711,7 +713,8 @@ function tryParseUrlIdentifier(input: string): ParsedFetchIdentifier | null {
     if (!url.hostname) {
       return null;
     }
-    const datasetMatch = url.pathname.match(DATASET_ID_IN_PATH_REGEX);
+    // The last one, since a title can be of that shape too ("City-Jobs"). What follows /row/ is a row id.
+    const datasetMatch = url.pathname.replace(/\/row\/.*$/i, '').match(DATASET_ID_IN_PATH_REGEX)?.slice(-1);
     if (!datasetMatch) {
       return null;
     }
