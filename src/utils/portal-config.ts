@@ -22,6 +22,7 @@
  * `src/__tests__/portal-default-guard.test.ts` fails on a load-time read anywhere in the tree.
  */
 
+import { allowedPortal } from './allowed-portals.js';
 import { McpError, ErrorCode } from './mcp-errors.js';
 
 /** The words every advertised surface uses when there is no default portal. */
@@ -40,7 +41,7 @@ export function getDefaultDomain(): string | undefined {
 
 /**
  * The portal a call addresses: the one it names, else the configured default. With neither,
- * the call is refused, and `howToNameOne` says, in the terms of the tool that was called, what
+ * the call is refused, as is a portal outside `ALLOWED_PORTALS`, and `howToNameOne` says, in the terms of the tool that was called, what
  * to do instead.
  *
  * Clients classify failures by their wording, so the refusal text is never empty and avoids
@@ -49,7 +50,7 @@ export function getDefaultDomain(): string | undefined {
  */
 export function resolvePortalDomain(named: string | undefined, howToNameOne: string): string {
   const domain = named || getDefaultDomain();
-  if (domain) return domain;
+  if (domain) return allowedPortal(domain);
   throw new McpError(
     ErrorCode.InvalidParams,
     `This call names no portal, and this server has ${NO_DEFAULT_PORTAL}, so it will not choose one on your behalf. ${howToNameOne} (An operator can set a default portal with DATA_PORTAL_URL.)`

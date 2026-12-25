@@ -12,6 +12,7 @@ import {
   ColumnInfo
 } from '../utils/api.js';
 import axios from 'axios';
+import { allowedOnRedirect } from '../utils/allowed-portals.js';
 import { allowanceMs, timeBounds } from '../utils/call-budget.js';
 import { isSoqlStatement } from '../utils/soql-statement.js';
 import { handleSearch, maxRawRows } from './search.js';
@@ -239,7 +240,7 @@ async function handleMetrics(params: {
     // Held to the call's time like every other request (#79); a count that runs past it is left out.
     axios.get<Record<string, unknown>[]>(
       `${baseUrl}/resource/${datasetId}.json`,
-      { params: { '$select': 'count(*) as count', '$limit': 1 }, ...timeBounds(Math.max(1, allowanceMs())) }
+      { params: { '$select': 'count(*) as count', '$limit': 1 }, beforeRedirect: allowedOnRedirect, ...timeBounds(Math.max(1, allowanceMs())) }
     ).then(res => res.data).catch(() => null)
   ]);
 
@@ -717,7 +718,7 @@ function tryParseUrlIdentifier(input: string): ParsedFetchIdentifier | null {
     }
 
     const datasetId = datasetMatch[0].toLowerCase();
-    const domain = url.hostname.toLowerCase();
+    const domain = url.host.toLowerCase();
 
     let recordId: string | undefined;
     const rowMatch = url.pathname.match(/row\/(row-[^\/?]+|[^\/?]+)/i);
@@ -937,8 +938,10 @@ export async function handleFetchTool(
   const { id } = fetchToolZodSchema.parse(rawParams);
 
   // parseFetchIdentifier returns the portal the identifier names, or the configured default for
-  // an identifier that names none, or refuses. No fallback is left to apply here.
-  const { kind, domain: resolvedDomain, datasetId, recordId } = parseFetchIdentifier(id);
+  // an identifier that names none, or refuses. No fallback is left to apply here; a named portal is
+  // still held to ALLOWED_PORTALS.
+  const { kind, domain, datasetId, recordId } = parseFetchIdentifier(id);
+  const resolvedDomain = resolvePortalDomain(domain, FETCH_NAMES_A_PORTAL);
 
   if (kind === 'dataset') {
     const metadata = await handleDatasetMetadata({
