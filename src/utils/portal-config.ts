@@ -39,6 +39,18 @@ export function getDefaultDomain(): string | undefined {
 }
 
 /**
+ * The host in a portal a call names (#129). The argument is a host, and a caller may give the portal's
+ * address instead (`https://data.example.gov/`), so the scheme, a path and capitals are read past.
+ * Undefined when what is left is not a host, with or without a port: another scheme, a user name or a
+ * space is refused, not guessed at.
+ */
+function hostNamed(portal: string): string | undefined {
+  const host = portal.trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/s, '');
+  if (!/^(\[[\da-f:.]+\]|[\p{L}\p{N}._-]+)(:\d+)?$/iu.test(host) || !URL.canParse(`https://${host}`)) return undefined;
+  return new URL(`https://${host}`).host;
+}
+
+/**
  * The portal a call addresses: the one it names, else the configured default. With neither,
  * the call is refused, and `howToNameOne` says, in the terms of the tool that was called, what
  * to do instead.
@@ -48,7 +60,12 @@ export function getDefaultDomain(): string | undefined {
  * or rate-limited. It is none of those; it is a call that did not say which portal it meant.
  */
 export function resolvePortalDomain(named: string | undefined, howToNameOne: string): string {
-  const domain = named || getDefaultDomain();
+  if (named) {
+    const host = hostNamed(named);
+    if (host) return host;
+    throw new McpError(ErrorCode.InvalidParams, `The portal this call names is not a host, so nothing was sent. ${howToNameOne}`);
+  }
+  const domain = getDefaultDomain();
   if (domain) return domain;
   throw new McpError(
     ErrorCode.InvalidParams,
