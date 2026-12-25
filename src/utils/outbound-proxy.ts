@@ -39,9 +39,12 @@
 // package would add is the tunnel below, and none carries this `NO_PROXY`
 // matcher.
 //
-// DEFAULTS OFF. With none of the variables set, `installOutboundProxy` leaves
-// axios exactly as it found it: no agent, no interceptor, no log line. Every
-// request then takes the path and reaches the host it did before this existed.
+// DEFAULTS OFF. With neither `HTTP_PROXY` nor `HTTPS_PROXY` set,
+// `installOutboundProxy` leaves axios exactly as it found it: no agent, no
+// interceptor, no log line. Every request then takes the path it did before this
+// existed. That path is direct, unless `ALL_PROXY` or `all_proxy` is set: axios
+// reads those itself, with `NO_PROXY`. This module does not read them, so once it
+// is installed they have no effect.
 //
 // A PROXY ADDRESS MAY CARRY A USER AND PASSWORD (`http://user:pass@proxy`).
 // They are sent as `Proxy-Authorization` on the `CONNECT` and never logged:

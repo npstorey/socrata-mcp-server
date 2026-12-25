@@ -358,6 +358,34 @@ describe('with no proxy set, every call is direct and axios is untouched', () =>
   });
 });
 
+describe('ALL_PROXY, which this module does not read and axios does (#133)', () => {
+  const url = () => `http://${NON_DEFAULT_LOOPBACK}:${origin.port}/all`;
+  afterEach(() => PROXY_VARIABLES.forEach((name) => delete process.env[name]));
+
+  it.each(['ALL_PROXY', 'all_proxy'])('with only %s set nothing is installed, and axios sends the call to that proxy', async (name) => {
+    process.env[name] = proxy.url;
+    expect(installOutboundProxy(process.env, axios)).toEqual({ installed: false, honoured: [] });
+    await swallow(() => axios.get(url()));
+    expect([...proxy.plain, ...proxy.tunnels]).toHaveLength(1);
+    expect(origin.seen).toEqual([]);
+  });
+
+  it('NO_PROXY exempts a destination from it', async () => {
+    process.env.ALL_PROXY = proxy.url;
+    process.env.NO_PROXY = NON_DEFAULT_LOOPBACK;
+    expect(installOutboundProxy(process.env, axios).installed).toBe(false);
+    expect((await axios.get(url())).data).toEqual({ via: 'origin', path: '/all' });
+  });
+
+  it('beside HTTPS_PROXY it is not read: an http destination goes direct', async () => {
+    process.env.ALL_PROXY = proxy.url;
+    process.env.HTTPS_PROXY = proxy.url;
+    expect(installOutboundProxy(process.env, axios).installed).toBe(true);
+    expect((await axios.get(url())).data).toEqual({ via: 'origin', path: '/all' });
+    expect([...proxy.plain, ...proxy.tunnels]).toEqual([]);
+  });
+});
+
 describe('NO_PROXY is honoured', () => {
   it('a destination the operator exempts goes direct; the same destination unexempted goes through the proxy', async () => {
     installOutboundProxy({ HTTP_PROXY: proxy.url }, axios);
