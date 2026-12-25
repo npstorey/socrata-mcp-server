@@ -165,12 +165,12 @@ describe('which system fields a select names', () => {
   });
 });
 
-describe('fetch finds a record by :id, which it learns from a SELECT * row', () => {
+describe('fetch finds a record by :id, which it learns from one row', () => {
   it('on a dataset with an id column of its own', async () => {
     documentCache.clear();
     rows = [{ id: '7', ...FULL_ROW }];
     const documents = await retrieveDocuments({ ids: ['row-aaaa'], datasetId: 'abcd-1234', domain: 'portal.example.test' });
-    expect(portal.bodies.map((body) => body.query)).toEqual(['SELECT * LIMIT 1', "SELECT * WHERE :id = 'row-aaaa' LIMIT 50000"]);
+    expect(portal.bodies.map((body) => body.query)).toEqual(['SELECT :*, * LIMIT 1', "SELECT * WHERE :id = 'row-aaaa' LIMIT 50000"]);
     expect(documents).toEqual(rows);
   });
 });
