@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
+import { allowedOnRedirect, allowedRedirect } from './allowed-portals.js';
 import { McpError, ErrorCode } from './mcp-errors.js';
 import { appTokenHeader, appTokenOnRedirect } from './app-token.js';
 import { allowanceMs, callBudget, timeBounds, type CallBudget } from './call-budget.js';
@@ -123,7 +124,10 @@ async function requestWithRetry<T>(config: AxiosRequestConfig, params: Record<st
       return await axios({
         ...config,
         headers: { ...config.headers, ...appTokenHeader(config.url!) },
-        beforeRedirect: appTokenOnRedirect,
+        beforeRedirect: (options, response, request) => {
+          allowedOnRedirect(options, response, request);
+          appTokenOnRedirect(options, response, request);
+        },
         ...timeBounds(allowedMs),
         maxContentLength: MAX_RESPONSE_BYTES,
         maxBodyLength: MAX_REQUEST_BYTES
@@ -194,6 +198,8 @@ function redirectRefusal(response: AxiosResponse, requestUrl: string): McpError 
     }
   }
   if (to && to !== from) {
+    // Never send a caller to a portal this server would refuse.
+    allowedRedirect(`https://${to}`);
     return new McpError(
       ErrorCode.InvalidParams,
       `The portal ${from} answered this request with ${answered}, pointing to ${to}. This server does not follow a redirect on a data query; call again with domain "${to}".`
@@ -319,6 +325,11 @@ export async function fetchFromSocrataApi<T>(path: string, params: Record<string
     }
     if (axios.isAxiosError(e)) {
       const axiosError = e as AxiosError;
+
+      // A redirect refused on the way (./allowed-portals.ts) comes wrapped, by follow-redirects and by axios.
+      for (let cause: unknown = axiosError.cause; cause instanceof Error; cause = cause.cause) {
+        if (cause instanceof McpError) throw cause;
+      }
 
       if (RESPONSE_TOO_LARGE.test(axiosError.message)) {
         throw responseTooLarge();
