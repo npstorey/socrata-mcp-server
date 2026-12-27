@@ -67,6 +67,13 @@ function notAppliedNote(names: string[]): { search_note?: string } {
 }
 
 /**
+ * The column a portal answers `count(*)` in. It is named after the function, with a number added when
+ * the dataset has a column named `count` (#129). No alias is asked for instead: a `where` may name a
+ * column of the dataset, and an alias of that name would stand for the aggregate there.
+ */
+const COUNT_COLUMN = /^count(_\d+)?$/;
+
+/**
  * How many rows match. `count(*)` always answers one row, so an answer that holds no count is not a
  * count of 0: something in the request removed it, and the call ends here (#126).
  */
@@ -87,13 +94,14 @@ export async function getRowCount(params: {
   if (q) apiParams.$q = q;
   
   const baseUrl = `https://${domain}`;
-  const response = await fetchFromSocrataApi<Array<{ count?: unknown }>>(
+  const response = await fetchFromSocrataApi<Record<string, unknown>[]>(
     `/resource/${datasetId}.json`,
     apiParams,
     baseUrl
   );
   
-  const count = String(response[0]?.count ?? '');
+  const column = Object.keys(response[0] ?? {}).find((name) => COUNT_COLUMN.test(name));
+  const count = String(column === undefined ? '' : response[0][column]);
   if (!/^\d+$/.test(count)) {
     throw new McpError(
       ErrorCode.InvalidParams,
